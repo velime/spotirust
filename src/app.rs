@@ -17578,7 +17578,8 @@ mod tests {
                     .rect
                     .center()
             } else {
-                egui::pos2(1120.0, 100.0)
+                // On the lines, below the panel's cover and headings.
+                egui::pos2(1120.0, 580.0)
             };
             let press = |button, pressed| egui::Event::PointerButton {
                 pos: anchor,
@@ -26169,11 +26170,13 @@ mod tests {
                 tree = output.platform_output.accesskit_update;
             }
             let tree = tree.unwrap();
+            // The top bar has buttons of the same names.
             let button = |label: &str| {
                 tree.nodes.iter().find_map(|(_, node)| {
                     (node.role() == egui::accesskit::Role::Button
                         && node.label().is_some_and(|text| text.starts_with(label)))
                     .then(|| node.bounds().unwrap())
+                    .filter(|bounds| bounds.y0 > 700.0)
                 })
             };
             let repeat = button("Repeat").expect("Repeat");
@@ -26197,8 +26200,8 @@ mod tests {
                 assert!(shown_at.is_none(), "it stays once shown, gone at {width}");
             }
         }
-        assert!(button_at.is_some_and(|width| width > 760.0 && width <= 840.0));
-        assert!(shown_at.is_some_and(|width| Some(width) > button_at && width <= 920.0));
+        // The narrowest window has room for both.
+        assert_eq!((button_at, shown_at), (Some(760.0), Some(760.0)));
         app.backend.shutdown();
     }
 

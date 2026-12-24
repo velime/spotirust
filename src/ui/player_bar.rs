@@ -1026,8 +1026,10 @@ fn panel_controls(
     {
         app.actions.push(Action::ToggleLyricsPanel);
     }
+    // The volume slider takes exactly the room these leave, so rounding to
+    // whole pixels must not cost a button at some widths.
     let space_for_button =
-        |ui: &egui::Ui| ui.min_rect().left() - transport_right >= EXTRA_PITCH + TRANSPORT_GAP;
+        |ui: &egui::Ui| ui.min_rect().left() - transport_right >= EXTRA_PITCH + TRANSPORT_GAP - 1.0;
     if space_for_button(ui) {
         let equalizer = extra_button(
             ui,

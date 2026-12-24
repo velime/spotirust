@@ -4376,7 +4376,7 @@ mod tests {
         // Clearing the field brings every row back.
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         // The populated demo also has a global search, with its own Clear
-        // button. Accessibility tree order does not identify which field a
+        // button, and the sidebar one for its filters. Accessibility tree order does not identify which field a
         // button belongs to. Click the one beside the Settings input.
         let field = accessible_node(&tree, "Search settings", Role::TextInput);
         let field_bounds = tree
@@ -4393,12 +4393,16 @@ mod tests {
             .iter()
             .filter(|(_, node)| node.label() == Some("Clear") && node.role() == Role::Button)
             .collect();
-        assert_eq!(clear_buttons.len(), 2, "both searches have a Clear button");
+        assert!(
+            clear_buttons.len() >= 2,
+            "both searches have a Clear button"
+        );
         let clear = clear_buttons
             .iter()
             .find(|(_, node)| {
-                node.bounds()
-                    .is_some_and(|bounds| bounds.y0 <= field_y && field_y <= bounds.y1)
+                node.bounds().is_some_and(|bounds| {
+                    bounds.y0 <= field_y && field_y <= bounds.y1 && bounds.x0 >= field_bounds.x0
+                })
             })
             .expect("Clear beside Search settings")
             .0;
@@ -9353,10 +9357,11 @@ mod tests {
             placed
         };
         let assert_same_row = |placed: &[(String, egui::Rect)], left: &str, right: &str| {
+            // The library sorts by Recent too, on the other side of the window.
             let at = |label: &str| {
                 placed
                     .iter()
-                    .find(|(text, _)| text == label)
+                    .find(|(text, rect)| text == label && rect.left() > 640.0)
                     .unwrap_or_else(|| panic!("{label} was never drawn: {placed:?}"))
                     .1
             };
@@ -9377,7 +9382,7 @@ mod tests {
                 assert_same_row(&placed, "Queue", "Recent");
             }
             if lyrics {
-                assert_same_row(&placed, "Lyrics", "Follow");
+                assert_same_row(&placed, "Song lyrics", "Follow");
             }
         }
         app.backend.shutdown();
@@ -13855,7 +13860,7 @@ mod tests {
     }
 
     #[test]
-    fn side_panels_keep_their_full_height_beside_the_page_toolbar() {
+    fn side_panels_fill_the_height_between_the_top_bar_and_the_player() {
         for theme in ["dark", "light"] {
             let (ctx, mut app) = accessible_app(&format!("full-height-panels-{theme}"));
             app.open(Page::Playlist("pl1".into()));
@@ -13893,13 +13898,16 @@ mod tests {
                     let side = rect(&format!("{panel}-panel"));
                     let library = rect("sidebar");
                     let player = rect("player-bar");
+                    let navigation = rect("global-navigation");
                     assert_eq!(side.top(), library.top(), "{panel} at {width} in {theme}");
-                    assert_eq!(side.top(), 0.0, "{panel} must start at the window top");
+                    assert_eq!(navigation.top(), 0.0);
+                    assert_eq!(
+                        (navigation.left(), navigation.right()),
+                        (0.0, width),
+                        "the top bar spans the window over the {panel}"
+                    );
+                    assert_eq!(side.top(), navigation.bottom(), "{panel} starts under it");
                     assert_eq!(side.bottom(), player.top());
-                    let search = ctx
-                        .read_response(egui::Id::unique("global-search"))
-                        .unwrap();
-                    assert!(side.top() < search.rect.top());
                 }
             }
             app.backend.shutdown();

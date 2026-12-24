@@ -66,6 +66,12 @@ Spotifast connects only to the services below.
   can turn automatic checks off in Settings. Downloading an update, and the
   first opening of MilkDrop, also fetch files from GitHub. No Spotify data is
   sent.
+- **YouTube.** Only when you choose Download. The song's artist and title are
+  searched for on YouTube and the matching recording is fetched from it.
+  YouTube sees your IP address, as when you open its website. Nothing about
+  your Spotify account is sent. The cover comes from Spotify's image servers.
+  On Windows the programs this needs come from GitHub, once, when you ask for
+  them, and a newer yt-dlp is looked for about once a week.
 - **Your local network.** Spotifast looks for Spotify Connect speakers over
   mDNS and talks to the ones you choose.
 

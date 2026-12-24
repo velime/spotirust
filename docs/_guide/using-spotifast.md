@@ -527,6 +527,28 @@ curve, the same controls as **Settings > Equalizer**. It shapes the built-in
 player's sound on this computer. On Windows it does nothing for Soloist's
 sound, so with Soloist on the button says how to switch.
 
+## Downloads
+
+**Download** in the menu of a song, an album, a playlist or a selection saves
+it as MP3 or M4A. Spotify's stream is never saved: the sound comes from the
+matching recording on YouTube, and the title, artists, album, track number,
+year and cover come from Spotify. A recording more than five seconds longer or
+shorter, or named as another version (live, remix, cover, slowed and so on),
+is refused, so a song without a true match is left out and says so. Save only
+what you have the right to.
+
+The **Downloads** page, in the **…** menu, shows the queue, its progress and
+what went wrong, and cancels or tries again. Two songs are saved at a time.
+Closing the app stops the queue. The quality and the folder are chosen there
+or in **Settings > Downloads**. Albums and playlists get folders of their own,
+and a file that is already there is not fetched again.
+
+On Windows the app fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp),
+[deno](https://github.com/denoland/deno) and
+[ffmpeg](https://github.com/GyanD/codexffmpeg) once, when asked, and checks
+each against the SHA-256 GitHub publishes. It looks for a newer yt-dlp once a
+week. On Linux and macOS install yt-dlp and ffmpeg yourself.
+
 Spotifast follows the system when it asks for less motion: **Animation
 effects** turned off in Windows, **Reduce motion** on macOS, or GNOME's
 **Animations** turned off. Its animations then show where they end at once:

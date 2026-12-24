@@ -126,6 +126,8 @@ pub enum Page {
     /// seed's URI.
     Radio(String),
     Queue,
+    /// Songs being saved as files.
+    Downloads,
     Settings,
 }
 
@@ -147,6 +149,7 @@ impl Page {
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
+            Page::Downloads => "downloads".into(),
             Page::Settings => "settings".into(),
         }
     }
@@ -163,6 +166,7 @@ impl Page {
             "podcasts" => Page::Podcasts,
             "episodes" => Page::Episodes,
             "queue" => Page::Queue,
+            "downloads" => Page::Downloads,
             "settings" => Page::Settings,
             other => {
                 let (kind, id) = other.split_once(':')?;
@@ -1398,6 +1402,23 @@ pub enum Action {
     FollowLyrics,
     PauseLyricsFollow,
     RetryLyrics,
+    /// Save these songs as files.
+    DownloadSongs(Vec<PlayableItem>),
+    /// Save every song of an album or playlist, in a folder of its name.
+    DownloadCollection {
+        uri: String,
+        name: String,
+    },
+    CancelDownload(u64),
+    CancelDownloads,
+    RetryDownload(u64),
+    /// Take finished, failed and cancelled songs off the Downloads page.
+    ClearDownloads,
+    CheckDownloadTools,
+    InstallDownloadTools,
+    SetDownloadQuality(crate::downloads::Quality),
+    ChooseDownloadFolder,
+    OpenDownloadFolder(std::path::PathBuf),
     /// Open or close the equalizer over the player bar.
     ToggleEqualizerPopup,
     ToggleDevicesPopup,

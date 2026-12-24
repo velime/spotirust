@@ -166,6 +166,11 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
                     Action::ShowDialog(crate::model::Dialog::Shortcuts),
                 ),
                 (
+                    Icon::Download,
+                    gettext(locale, "Downloads"),
+                    Action::Open(Page::Downloads),
+                ),
+                (
                     Icon::Settings,
                     gettext(locale, "Settings"),
                     Action::Open(Page::Settings),
@@ -315,6 +320,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // Ask once, so the bar reserves room for exactly the spinner it
             // then draws.
             let activity = app.background_activity();
+            let downloads = !app.downloads.entries().is_empty() || app.downloads.reading > 0;
             // Account, friends and notifications remain on the far right.
             let right_inset = if footprint.right > 0.0 {
                 footprint.right + 37.0
@@ -324,7 +330,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let controls = right_inset
                 + 144.0
                 + if app.network_reachable { 0.0 } else { 42.0 }
-                + if activity.is_some() { 24.0 } else { 0.0 };
+                + if activity.is_some() { 24.0 } else { 0.0 }
+                + if downloads { 36.0 } else { 0.0 };
             let labels_width = device_galley
                 .as_ref()
                 .map_or(0.0, |g| g.size().x + DEVICE_BADGE_PADDING + 8.0)
@@ -611,6 +618,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .clicked()
                 {
                     app.actions.push(Action::Open(Page::NewReleases));
+                }
+                // Shown once something was downloaded; the menu has it always.
+                if downloads {
+                    let response = theme::icon_button(
+                        ui,
+                        Icon::Download,
+                        ICON_BUTTON_ICON,
+                        palette.text,
+                        palette.secondary,
+                        &gettext(locale, "Downloads"),
+                    );
+                    if app.downloads.unfinished() > 0 {
+                        ui.painter().circle_filled(
+                            response.rect.center_bottom() + vec2(0.0, 1.0),
+                            2.5,
+                            palette.accent,
+                        );
+                    }
+                    if response.clicked() {
+                        app.actions.push(Action::Open(Page::Downloads));
+                    }
                 }
                 // A quiet spinner once the app has been at something in the
                 // background for a while, long enough that fast requests

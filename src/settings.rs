@@ -269,6 +269,9 @@ pub struct Settings {
     /// The folder, searched with its subfolders, that a playlist's
     /// `spotify:local:` songs play from; `None` plays none.
     pub local_files_folder: Option<String>,
+    /// Where downloads go; the music folder's own subfolder when unset.
+    pub download_folder: Option<String>,
+    pub download_quality: crate::downloads::Quality,
     pub theme: ThemeChoice,
     /// The interface language; older files without it follow the system.
     pub language: LanguageChoice,
@@ -486,6 +489,8 @@ impl Default for Settings {
             gapless: true,
             audio_device: None,
             local_files_folder: None,
+            download_folder: None,
+            download_quality: crate::downloads::Quality::default(),
             audio_buffer_ms: default_buffer_ms(),
             audio_cache: true,
             audio_cache_mb: 1024,
@@ -576,6 +581,15 @@ fn default_buffer_ms() -> u32 {
 
 impl Settings {
     /// The local files folder, when one is set.
+    /// Where downloads go: the chosen folder, or the default one.
+    pub fn download_folder(&self) -> Option<std::path::PathBuf> {
+        self.download_folder
+            .as_deref()
+            .filter(|folder| !folder.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(crate::downloads::default_folder)
+    }
+
     pub fn local_files_folder(&self) -> Option<std::path::PathBuf> {
         self.local_files_folder
             .as_deref()
@@ -991,6 +1005,17 @@ impl ManualProxy {
 
     fn librespot_url(&self) -> Option<reqwest::Url> {
         (self.username.is_empty() && self.password.is_empty()).then(|| self.endpoint.clone())
+    }
+
+    /// The whole address with its sign-in, for a child process's environment.
+    /// Never log it.
+    pub(crate) fn url_with_password(&self) -> reqwest::Url {
+        let mut url = self.endpoint.clone();
+        if !self.username.is_empty() || !self.password.is_empty() {
+            let _ = url.set_username(&self.username);
+            let _ = url.set_password(Some(&self.password));
+        }
+        url
     }
 
     /// The credential-free endpoint, for logs and the debugger.
@@ -1499,7 +1524,8 @@ mod tests {
         }
     }
 
-    /// Files from before the player bar's visualizer was removed still load.
+    /// Files from before the player bar's visualizer was removed still load,
+    /// and downloads start with their defaults.
     #[test]
     fn older_settings_with_a_player_bar_visualizer_still_load() {
         let settings: Settings = serde_json::from_str(
@@ -1507,6 +1533,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(settings.skin.as_deref(), Some("A.wsz"));
+        assert_eq!(settings.download_folder, None);
+        assert_eq!(
+            settings.download_quality,
+            crate::downloads::Quality::Mp3At320
+        );
     }
 
     #[test]

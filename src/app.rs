@@ -780,6 +780,8 @@ pub struct App {
     pub lyrics_line_shown: Option<Option<usize>>,
     pub show_devices: bool,
     pub show_equalizer: bool,
+    /// Songs being saved as files.
+    pub downloads: crate::downloads::Queue,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
     volume_before_mute: Option<u8>,
@@ -1318,7 +1320,7 @@ impl App {
             .last_page
             .as_deref()
             .and_then(Page::decode)
-            .filter(|page| !matches!(page, Page::Settings | Page::Queue))
+            .filter(|page| !matches!(page, Page::Settings | Page::Queue | Page::Downloads))
             .unwrap_or(Page::Home);
 
         let palette = settings.fixed_palette().unwrap_or_else(Palette::dark);
@@ -1530,6 +1532,7 @@ impl App {
             lyrics_line_shown: None,
             show_devices: false,
             show_equalizer: false,
+            downloads: crate::downloads::Queue::default(),
             toasts: Vec::new(),
             actions: Vec::new(),
             volume_before_mute: None,
@@ -3025,7 +3028,7 @@ impl App {
         self.handle_backend_events(events);
     }
 
-    fn handle_backend_events(&mut self, events: Vec<Event>) {
+    pub(crate) fn handle_backend_events(&mut self, events: Vec<Event>) {
         for event in events {
             // Offline, as in demo mode, disk-only audio clearing, colours
             // read from cover art and local update checks still come through.
@@ -3116,6 +3119,30 @@ impl App {
                     result,
                 } => {
                     self.cover_chosen(&id, request, result);
+                }
+                Event::DownloadFolderChosen(folder) => {
+                    if let Some(folder) = folder {
+                        self.settings.download_folder = Some(folder.to_string_lossy().into_owned());
+                        self.settings_dirty = true;
+                    }
+                }
+                Event::DownloadTools(state) => {
+                    self.downloads.tools = state;
+                    self.start_downloads();
+                }
+                Event::DownloadSongs { folder, result } => {
+                    self.downloads.reading = self.downloads.reading.saturating_sub(1);
+                    match result {
+                        Ok(songs) => {
+                            let folder = crate::downloads::safe_name(&folder);
+                            self.add_downloads(songs, Some(&folder));
+                        }
+                        Err(error) => self.toast_error(error),
+                    }
+                }
+                Event::Download { id, status } => {
+                    self.downloads.update(id, status);
+                    self.start_downloads();
                 }
                 Event::Soloist(update) => self.on_soloist(update),
                 Event::Auth(status) => self.handle_auth(status),
@@ -3966,7 +3993,7 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
-            Page::Settings => {}
+            Page::Downloads | Page::Settings => {}
         }
     }
 
@@ -5412,6 +5439,62 @@ impl App {
                     .replace("{folder}", &folder.display().to_string())
                     .replace("{error}", &error.to_string()),
             );
+        }
+    }
+
+    /// Queues `songs` for saving, in a subfolder when they share one, and
+    /// says so. The first ones also ask for the programs saving needs, and
+    /// bring up the page that offers them when they are missing.
+    fn add_downloads(&mut self, songs: Vec<crate::downloads::Song>, subfolder: Option<&str>) {
+        let Some(mut folder) = self.settings.download_folder() else {
+            self.toast_error(gettext(self.locale, "Choose a folder for downloads first"));
+            self.actions.push(Action::Open(Page::Downloads));
+            return;
+        };
+        if let Some(subfolder) = subfolder {
+            folder.push(subfolder);
+        }
+        if songs.is_empty() {
+            self.toast_error(gettext(self.locale, "There is nothing here to download"));
+            return;
+        }
+        let added = self
+            .downloads
+            .add(songs, &folder, self.settings.download_quality);
+        if added > 0 {
+            self.toast(crate::ui::downloads::added(self.locale, added));
+        }
+        self.need_download_tools();
+        self.start_downloads();
+    }
+
+    fn need_download_tools(&mut self) {
+        use crate::downloads::Tools;
+        match self.downloads.tools {
+            Tools::Unchecked => {
+                self.downloads.tools = Tools::Checking;
+                self.backend.send(Command::CheckDownloadTools);
+            }
+            Tools::Missing | Tools::Failed(_) => self.offer_download_tools(),
+            Tools::Checking | Tools::Installing { .. } | Tools::Ready => {}
+        }
+    }
+
+    fn offer_download_tools(&mut self) {
+        if *self.page() != Page::Downloads {
+            self.actions.push(Action::Open(Page::Downloads));
+        }
+    }
+
+    /// Hands the backend as many waiting songs as may run now.
+    fn start_downloads(&mut self) {
+        if self.downloads.tools == crate::downloads::Tools::Missing
+            && self.downloads.unfinished() > 0
+        {
+            self.offer_download_tools();
+        }
+        for order in self.downloads.start() {
+            self.backend.send(Command::Download(Box::new(order)));
         }
     }
 
@@ -6976,6 +7059,7 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
+            Page::Downloads => {}
             Page::Settings => self.refresh_autostart(),
         }
     }
@@ -14817,6 +14901,51 @@ impl App {
                 }
             }
             Action::OpenSkinsFolder => self.open_folder(self.dirs.skins_dir()),
+            Action::DownloadSongs(items) => {
+                let songs = items
+                    .iter()
+                    .filter_map(crate::downloads::Song::from_item)
+                    .collect();
+                self.add_downloads(songs, None);
+            }
+            Action::DownloadCollection { uri, name } => {
+                self.downloads.reading += 1;
+                self.backend.send(Command::ReadDownloadSongs { uri, name });
+                self.need_download_tools();
+            }
+            Action::CancelDownload(id) => {
+                if self.downloads.cancel(id) {
+                    self.backend.send(Command::CancelDownload(id));
+                }
+                self.start_downloads();
+            }
+            Action::CancelDownloads => {
+                for id in self.downloads.cancel_all() {
+                    self.backend.send(Command::CancelDownload(id));
+                }
+            }
+            Action::RetryDownload(id) => {
+                self.downloads.retry(id);
+                self.start_downloads();
+            }
+            Action::ClearDownloads => self.downloads.clear_finished(),
+            Action::CheckDownloadTools => {
+                self.downloads.tools = crate::downloads::Tools::Unchecked;
+                self.need_download_tools();
+            }
+            Action::InstallDownloadTools => {
+                self.downloads.tools = crate::downloads::Tools::Installing {
+                    received: 0,
+                    total: 0,
+                };
+                self.backend.send(Command::InstallDownloadTools);
+            }
+            Action::SetDownloadQuality(quality) => {
+                self.settings.download_quality = quality;
+                self.settings_dirty = true;
+            }
+            Action::ChooseDownloadFolder => self.backend.choose_download_folder(),
+            Action::OpenDownloadFolder(folder) => self.open_folder(folder),
             Action::ToggleEqualizerPopup => self.show_equalizer = !self.show_equalizer,
             Action::ChooseLocalFilesFolder => self.backend.choose_local_files_folder(),
             Action::ForgetLocalFilesFolder => self.set_local_files_folder(None),

@@ -200,6 +200,16 @@ impl AppDirs {
         self.cache.join("audio")
     }
 
+    /// Songs on their way to the downloads folder, one folder each.
+    pub fn download_work_dir(&self) -> PathBuf {
+        self.cache.join("downloads")
+    }
+
+    /// The programs downloads run (see [`crate::downloads::tools`]).
+    pub fn download_tools_dir(&self) -> PathBuf {
+        self.state.join("download-tools")
+    }
+
     pub fn art_cache_dir(&self) -> PathBuf {
         self.cache.join("art")
     }

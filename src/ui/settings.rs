@@ -2146,6 +2146,38 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
+    let downloads = gettext(locale, "Downloads");
+    let download_rows = [
+        RowText::new(
+            gettext(locale, "Download quality"),
+            gettext(
+                locale,
+                "YouTube's own sound is about 130 to 160 kbps, so a higher MP3 bitrate only avoids losing more. M4A keeps that sound as it is.",
+            ),
+        ),
+        RowText::new(
+            gettext(locale, "Download folder"),
+            gettext(
+                locale,
+                "Albums and playlists get folders of their own inside.",
+            ),
+        ),
+    ];
+    if section_matches(&needle, &downloads, &download_rows) {
+        any_visible = true;
+        section(ui, &palette, &downloads, |ui| {
+            filtered_row(ui, &palette, &needle, &downloads, &download_rows[0], |_| {});
+            if download_rows[0].matches(&needle, &downloads) {
+                super::downloads::quality(app, ui);
+                ui.add_space(8.0);
+            }
+            filtered_row(ui, &palette, &needle, &downloads, &download_rows[1], |_| {});
+            if download_rows[1].matches(&needle, &downloads) {
+                super::downloads::folder(app, ui);
+            }
+        });
+    }
+
     let storage = gettext(locale, "Storage");
     let mut storage_rows = [
         RowText::new(

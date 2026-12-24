@@ -2,7 +2,7 @@
 //! started, and keeps its files and credentials separate from librespot.
 mod audio;
 pub mod install;
-mod owned;
+pub(crate) mod owned;
 #[cfg(target_os = "linux")]
 mod priority;
 mod protocol;

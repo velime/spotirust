@@ -793,6 +793,20 @@ pub enum Command {
         selected:
             std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
     },
+    ChooseDownloadFolder {
+        selected:
+            std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
+    },
+    /// See whether the programs downloads need are here.
+    CheckDownloadTools,
+    InstallDownloadTools,
+    /// Read every song of the album or playlist at `uri`, to save them.
+    ReadDownloadSongs {
+        uri: String,
+        name: String,
+    },
+    Download(Box<crate::downloads::Order>),
+    CancelDownload(u64),
     /// Find the songs in the local files folder, off the UI thread, as the
     /// player does when it starts.
     ScanLocalFiles(std::path::PathBuf),
@@ -1042,6 +1056,18 @@ pub enum Event {
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
     /// The folder picked in the local files dialog; `None` when cancelled.
     LocalFilesFolderChosen(Option<std::path::PathBuf>),
+    /// The folder picked for downloads; `None` when cancelled.
+    DownloadFolderChosen(Option<std::path::PathBuf>),
+    DownloadTools(crate::downloads::Tools),
+    /// The songs of an album or playlist to save, and the folder they share.
+    DownloadSongs {
+        folder: String,
+        result: Result<Vec<crate::downloads::Song>, String>,
+    },
+    Download {
+        id: u64,
+        status: crate::downloads::Status,
+    },
     /// The songs in `folder`, by the `spotify:local:` URIs they play for.
     LocalFiles {
         folder: std::path::PathBuf,
@@ -1481,6 +1507,19 @@ impl Backend {
             .set_title("Choose the local files folder")
             .pick_folder();
         self.send(Command::ChooseLocalFilesFolder {
+            selected: Box::pin(selected),
+        });
+    }
+
+    /// Construct the folder dialog on the UI thread, like the cover's.
+    pub fn choose_download_folder(&self) {
+        if self.offline {
+            return;
+        }
+        let selected = rfd::AsyncFileDialog::new()
+            .set_title("Choose the downloads folder")
+            .pick_folder();
+        self.send(Command::ChooseDownloadFolder {
             selected: Box::pin(selected),
         });
     }
@@ -1997,6 +2036,10 @@ struct Worker {
     /// A user changed engine-affecting settings while the current connection
     /// attempt was in flight. Its result is stale and must not be installed.
     engine_restart_pending: bool,
+    /// The programs downloads run, once found.
+    download_tools: Arc<std::sync::Mutex<Option<crate::downloads::tools::Paths>>>,
+    /// Songs being saved, by their id in the queue.
+    download_jobs: std::collections::HashMap<u64, tokio::task::AbortHandle>,
     signed_in: bool,
     /// The plan, once the Web API has answered.
     premium: Option<bool>,
@@ -2054,6 +2097,82 @@ fn receiver_snapshot(
             cast
         }
     }
+}
+
+/// Every song of the album or playlist at `uri`, page by page, and the name
+/// of the folder they share. `ask` sends one request to Spotify.
+async fn download_songs<Answer: Future<Output = ApiResponse>>(
+    uri: &str,
+    name: String,
+    ask: impl Fn(ApiRequest) -> Answer,
+) -> (String, Result<Vec<crate::downloads::Song>, ApiError>) {
+    use crate::downloads::Song;
+    let unexpected = || ApiError::Network("Unexpected answer".into());
+    let id = uri.rsplit(':').next().unwrap_or_default();
+    let mut folder = name;
+    let mut songs = Vec::new();
+    // An album's own songs come without its name and cover.
+    let mut album = None;
+    if uri.starts_with("spotify:album:") {
+        match ask(ApiRequest::Album { id: id.into() }).await {
+            ApiResponse::Album {
+                result: Ok(found), ..
+            } => {
+                if let Some(artist) = found.artists.first() {
+                    folder = format!("{} - {}", artist.name, found.name);
+                }
+                album = Some(found);
+            }
+            ApiResponse::Album {
+                result: Err(error), ..
+            } => return (folder, Err(error)),
+            _ => return (folder, Err(unexpected())),
+        }
+    }
+    let mut offset = Some(0);
+    while let Some(at) = offset {
+        let request = if album.is_some() {
+            ApiRequest::AlbumTracks {
+                id: id.into(),
+                offset: at,
+                generation: 0,
+            }
+        } else {
+            ApiRequest::PlaylistItems {
+                id: id.into(),
+                offset: at,
+                generation: 0,
+            }
+        };
+        let next = match ask(request).await {
+            ApiResponse::AlbumTracks {
+                result: Ok(page), ..
+            } => {
+                let found = page.items.iter();
+                songs.extend(found.filter_map(|track| Song::new(track, album.as_ref())));
+                page.next_offset()
+            }
+            ApiResponse::PlaylistItems {
+                result: Ok(page), ..
+            } => {
+                let found = page.items.iter().filter_map(|row| row.playable());
+                songs.extend(found.filter_map(Song::from_item));
+                page.next_offset()
+            }
+            ApiResponse::AlbumTracks {
+                result: Err(error), ..
+            }
+            | ApiResponse::PlaylistItems {
+                result: Err(error), ..
+            } => {
+                return (folder, Err(error));
+            }
+            _ => return (folder, Err(unexpected())),
+        };
+        // A page that does not move on would be asked for forever.
+        offset = next.filter(|next| *next > at);
+    }
+    (folder, Ok(songs))
 }
 
 impl Worker {
@@ -2117,6 +2236,8 @@ impl Worker {
             audio_cache_clearing: false,
             search_tasks: Vec::new(),
             engine_restart_pending: false,
+            download_tools: Arc::default(),
+            download_jobs: std::collections::HashMap::new(),
             signed_in: false,
             premium: None,
             cancel_signin: None,
@@ -2453,6 +2574,24 @@ impl Worker {
                         let _ = events.send(Event::LocalFilesFolderChosen(folder));
                         waker.wake();
                     });
+                }
+                Command::ChooseDownloadFolder { selected } => {
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let folder = selected.await.map(|folder| folder.path().to_path_buf());
+                        let _ = events.send(Event::DownloadFolderChosen(folder));
+                        waker.wake();
+                    });
+                }
+                Command::CheckDownloadTools => self.prepare_download_tools(false),
+                Command::InstallDownloadTools => self.prepare_download_tools(true),
+                Command::ReadDownloadSongs { uri, name } => self.read_download_songs(uri, name),
+                Command::Download(order) => self.download(*order),
+                Command::CancelDownload(id) => {
+                    if let Some(job) = self.download_jobs.remove(&id) {
+                        job.abort();
+                    }
                 }
                 Command::ScanLocalFiles(folder) => {
                     let events = self.events.clone();
@@ -5238,6 +5377,131 @@ impl Worker {
             });
         })
         .abort_handle()
+    }
+
+    /// Finds the programs downloads need, fetching what is missing when
+    /// `install` says so.
+    fn prepare_download_tools(&mut self, install: bool) {
+        use crate::downloads::{Tools, tools};
+        let root = self.dirs.download_tools_dir();
+        let work = self.dirs.download_work_dir();
+        self.download_jobs.retain(|_, job| !job.is_finished());
+        let idle = self.download_jobs.is_empty();
+        let http = self.http.clone();
+        let found = Arc::clone(&self.download_tools);
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let tell = |state| {
+                let _ = events.send(Event::DownloadTools(state));
+                waker.wake();
+            };
+            if idle {
+                // What a run that ended without cleaning up left behind.
+                let _ = tokio::fs::remove_dir_all(&work).await;
+            }
+            let result = if install {
+                tools::install(&http, &root, &|received, total| {
+                    tell(Tools::Installing { received, total });
+                })
+                .await
+                .map(Some)
+            } else {
+                tools::refresh(&http, &root).await;
+                let folder = root.clone();
+                tokio::task::spawn_blocking(move || tools::find(&folder))
+                    .await
+                    .map_err(anyhow::Error::from)
+            };
+            let state = match result {
+                Ok(Some(paths)) => {
+                    *found.lock().unwrap_or_else(|lock| lock.into_inner()) = Some(paths);
+                    Tools::Ready
+                }
+                Ok(None) => Tools::Missing,
+                Err(error) => {
+                    log::warn!("the download programs are not ready: {error:#}");
+                    Tools::Failed(format!("{error:#}"))
+                }
+            };
+            tell(state);
+        });
+    }
+
+    fn download(&mut self, order: crate::downloads::Order) {
+        use crate::downloads::{Failure, Status, job};
+        let id = order.id;
+        let tools = self
+            .download_tools
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .clone();
+        let Some(tools) = tools else {
+            self.emit(Event::Download {
+                id,
+                status: Status::Failed(Failure::Tool("yt-dlp".into())),
+            });
+            return;
+        };
+        let context = job::Context {
+            tools,
+            http: self.http.clone(),
+            proxy: self.engine_config.proxy.clone(),
+            work: self.dirs.download_work_dir(),
+        };
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let task = tokio::spawn(async move {
+            let report = |status| {
+                let _ = events.send(Event::Download { id, status });
+                waker.wake();
+            };
+            let status = match job::run(&context, &order, &report).await {
+                Ok(path) => Status::Done(path),
+                Err(failure) => Status::Failed(failure),
+            };
+            report(status);
+        });
+        self.download_jobs.retain(|_, job| !job.is_finished());
+        self.download_jobs.insert(id, task.abort_handle());
+    }
+
+    /// Reads an album or playlist page by page, the way its own page does.
+    fn read_download_songs(&self, uri: String, name: String) {
+        let api = Arc::clone(&self.api);
+        let made_for_you = Arc::clone(&self.made_for_you);
+        let new_releases = Arc::clone(&self.new_releases);
+        let connect = Arc::clone(&self.connect);
+        let background_session = Arc::clone(&self.background_session);
+        let engine = self.engine.clone();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let ask = |request| {
+                let (api, made_for_you, new_releases) = (&api, &made_for_you, &new_releases);
+                let (connect, engine) = (&connect, engine.as_deref());
+                let background_session = &background_session;
+                async move {
+                    handle(
+                        api,
+                        made_for_you,
+                        new_releases,
+                        connect,
+                        engine,
+                        background_session,
+                        request,
+                    )
+                    .await
+                    .0
+                }
+            };
+            let (folder, result) = download_songs(&uri, name, ask).await;
+            let _ = events.send(Event::DownloadSongs {
+                folder,
+                result: result.map_err(|error| error.to_string()),
+            });
+            waker.wake();
+        });
     }
 
     fn accent(&self, url: String) {
@@ -10187,6 +10451,110 @@ mod cover_routing_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn download_track(n: u32) -> Track {
+        Track {
+            uri: format!("spotify:track:{n}"),
+            name: format!("Song {n}"),
+            artists: vec![crate::api::models::ArtistRef {
+                name: "Artist".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// Two of `rows` from `offset`, as Spotify pages them.
+    fn download_page<T: Clone>(rows: &[T], offset: u32) -> Page<T> {
+        let from = offset as usize;
+        let to = (from + 2).min(rows.len());
+        Page {
+            items: rows[from..to].to_vec(),
+            total: rows.len() as u32,
+            limit: 2,
+            offset,
+            next: (to < rows.len()).then(|| "more".into()),
+        }
+    }
+
+    /// A playlist is read to its end, whatever its rows hold, and one that
+    /// cannot be read whole is not saved in part.
+    #[tokio::test]
+    async fn a_downloaded_playlist_is_read_to_its_end() {
+        let mut rows: Vec<PlaylistItem> = (0..5)
+            .map(|n| PlaylistItem {
+                track: Some(PlayableItem::Track(download_track(n))),
+                ..Default::default()
+            })
+            .collect();
+        // A song Spotify no longer has.
+        rows[2].track = None;
+        let read = async |broken_at: Option<u32>| {
+            download_songs("spotify:playlist:p", "Mine".into(), |request| {
+                let ApiRequest::PlaylistItems {
+                    id,
+                    offset,
+                    generation,
+                } = request
+                else {
+                    panic!("only the playlist is asked for");
+                };
+                assert_eq!(id, "p");
+                let result = if broken_at == Some(offset) {
+                    Err(ApiError::RateLimited)
+                } else {
+                    Ok(download_page(&rows, offset))
+                };
+                std::future::ready(ApiResponse::PlaylistItems {
+                    id,
+                    offset,
+                    generation,
+                    result,
+                })
+            })
+            .await
+        };
+        let (folder, songs) = read(None).await;
+        assert_eq!(folder, "Mine");
+        let titles: Vec<String> = songs.unwrap().into_iter().map(|song| song.title).collect();
+        assert_eq!(titles, ["Song 0", "Song 1", "Song 3", "Song 4"]);
+        assert!(matches!(read(Some(2)).await.1, Err(ApiError::RateLimited)));
+    }
+
+    #[tokio::test]
+    async fn a_downloaded_albums_songs_carry_its_name() {
+        let tracks: Vec<Track> = (0..3).map(download_track).collect();
+        let (folder, songs) = download_songs("spotify:album:a", "Shown".into(), |request| {
+            std::future::ready(match request {
+                ApiRequest::Album { id } => ApiResponse::Album {
+                    id,
+                    result: Ok(Album {
+                        name: "Album".into(),
+                        artists: download_track(0).artists,
+                        release_date: Some("2017-05-01".into()),
+                        ..Default::default()
+                    }),
+                },
+                ApiRequest::AlbumTracks {
+                    id,
+                    offset,
+                    generation,
+                } => ApiResponse::AlbumTracks {
+                    id,
+                    offset,
+                    generation,
+                    result: Ok(download_page(&tracks, offset)),
+                },
+                _ => panic!("only the album is asked for"),
+            })
+        })
+        .await;
+        assert_eq!(folder, "Artist - Album");
+        let songs = songs.unwrap();
+        assert_eq!(songs.len(), 3);
+        assert!(songs.iter().all(|song| song.album == "Album"));
+        assert_eq!(songs[2].year.as_deref(), Some("2017"));
+    }
 
     #[tokio::test]
     async fn soloist_without_a_playback_login_can_still_use_old_spotify_lyrics() {

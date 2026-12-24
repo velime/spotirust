@@ -691,6 +691,14 @@ pub fn picked_menu(
         });
     }
     add_to_playlist_menu(ui, app, songs);
+    if menu_item(
+        ui,
+        &palette,
+        Some(Icon::Download),
+        &gettext(locale, "Download"),
+    ) {
+        app.actions.push(Action::DownloadSongs(songs.to_vec()));
+    }
 }
 
 fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableItem]) {
@@ -1170,6 +1178,16 @@ fn item_menu_at(
             app.actions.push(Action::ToggleSaved(uri.clone()));
         }
         add_to_playlist_menu(ui, app, std::slice::from_ref(item));
+        if crate::downloads::Song::from_item(item).is_some()
+            && menu_item(
+                ui,
+                &palette,
+                Some(Icon::Download),
+                &gettext(locale, "Download"),
+            )
+        {
+            app.actions.push(Action::DownloadSongs(vec![item.clone()]));
+        }
     } else if menu_item(
         ui,
         &palette,
@@ -1422,6 +1440,19 @@ pub fn context_menu_items(
         app.actions.push(Action::AddToQueue {
             uri: uri.to_string(),
             label: name.to_string(),
+        });
+    }
+    if matches!(kind, "album" | "playlist")
+        && menu_item(
+            ui,
+            &palette,
+            Some(Icon::Download),
+            &gettext(locale, "Download"),
+        )
+    {
+        app.actions.push(Action::DownloadCollection {
+            uri: uri.to_string(),
+            name: name.to_string(),
         });
     }
     let saved = app.is_saved(uri).unwrap_or(false);

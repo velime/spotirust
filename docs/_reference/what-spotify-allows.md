@@ -256,8 +256,9 @@ The Web API and librespot do not provide these features:
 - **Audiobooks.** librespot does not play them. Spotify lists some
   audiobooks among saved shows; since 0.10.0, Spotifast asks the
   librespot session which ones and leaves them out of the Podcasts shelf.
-- **Offline listening and downloads.** Spotify's DRM and the project's scope
-  rule these out.
+- **Offline listening.** Spotify's DRM rules out saving its stream.
+  [Downloads](/using-spotifast/#downloads) save matching recordings from
+  YouTube instead.
 - **Playback speed and crossfade.** librespot supports neither. Spotifast
   would have to add them to its own audio path.
 - **Free-account playback.** Replacing Spotify audio with another source is

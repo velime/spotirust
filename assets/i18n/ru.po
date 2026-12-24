@@ -4929,8 +4929,98 @@ msgstr "Меню"
 msgid "Browse"
 msgstr "Обзор"
 
+msgid "Download"
+msgstr "Скачать"
+
+msgid "Downloads"
+msgstr "Загрузки"
+
+msgid "Cancelled"
+msgstr "Отменено"
+
+msgid "Waiting"
+msgstr "В очереди"
+
+msgid "Saved"
+msgstr "Сохранено"
+
+msgid "Cancel all"
+msgstr "Отменить все"
+
+msgid "Clear finished"
+msgstr "Убрать завершённые"
+
+msgid "Converting…"
+msgstr "Конвертация…"
+
+msgid "Looking for the recording…"
+msgstr "Поиск записи…"
+
+msgid "No downloads yet"
+msgstr "Загрузок пока нет"
+
+msgid "Choose Download in the menu of a song, an album or a playlist."
+msgstr "Выбери «Скачать» в меню трека, альбома или плейлиста."
+
+msgid "Songs are saved from matching recordings on YouTube, with their names and covers from Spotify. Save only what you have the right to."
+msgstr "Звук берётся из подходящих записей на YouTube, названия и обложки из Spotify. Скачивай только то, на что у тебя есть право."
+
+msgid "Install yt-dlp and ffmpeg to save songs"
+msgstr "Чтобы скачивать треки, установи yt-dlp и ffmpeg"
+
+msgid "Saving songs needs three free programs"
+msgstr "Для скачивания нужны три бесплатные программы"
+
+msgid "yt-dlp, deno and ffmpeg are downloaded once from their GitHub releases, about 190 MB, and checked before use."
+msgstr "yt-dlp, deno и ffmpeg скачиваются один раз с их страниц релизов на GitHub, это около 190 МБ, и проверяются перед запуском."
+
+msgid "Download programs"
+msgstr "Скачать программы"
+
+msgid "No connection to YouTube"
+msgstr "Нет связи с YouTube"
+
+msgid "YouTube refused: {reason}"
+msgstr "YouTube отказал: {reason}"
+
+msgid "No matching recording found"
+msgstr "Не нашли подходящую запись"
+
+msgid "The disk is full"
+msgstr "На диске нет места"
+
+msgid "The folder cannot be used: {reason}"
+msgstr "Папка недоступна: {reason}"
+
+msgid "A program failed: {reason}"
+msgstr "Ошибка программы: {reason}"
+
+msgid "Choose a folder for downloads first"
+msgstr "Сначала выбери папку для загрузок"
+
+msgid "There is nothing here to download"
+msgstr "Здесь нечего скачивать"
+
+msgid "Download quality"
+msgstr "Качество загрузок"
+
+msgid "YouTube's own sound is about 130 to 160 kbps, so a higher MP3 bitrate only avoids losing more. M4A keeps that sound as it is."
+msgstr "Звук на YouTube сам идёт примерно в 130-160 кбит/с, поэтому высокий битрейт MP3 не улучшает его, а только уменьшает потери. M4A сохраняет этот звук как есть."
+
+msgid "Download folder"
+msgstr "Папка загрузок"
+
+msgid "Albums and playlists get folders of their own inside."
+msgstr "Альбомы и плейлисты получают внутри свои папки."
+
 msgid "The equalizer works with the built-in player. To use it, turn off Soloist in Settings."
 msgstr "Эквалайзер работает со встроенным плеером. Чтобы пользоваться им, выключи Soloist в настройках."
 
 msgid "How often the mini player's visualizer draws. Lower rates use fewer resources. MilkDrop has its own."
 msgstr "Как часто рисует визуализация мини-плеера. Низкая частота расходует меньше ресурсов. У MilkDrop своя частота."
+
+msgid "{count} song added to Downloads"
+msgid_plural "{count} songs added to Downloads"
+msgstr[0] "{count} трек добавлен в загрузки"
+msgstr[1] "{count} трека добавлено в загрузки"
+msgstr[2] "{count} треков добавлено в загрузки"

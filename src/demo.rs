@@ -1101,6 +1101,42 @@ fn place_skin(source: &std::path::Path, folder: &std::path::Path) -> std::io::Re
     written.map(|()| name)
 }
 
+/// One song in each state the Downloads page can show.
+#[cfg(any(test, feature = "demo"))]
+fn sample_downloads(app: &mut App) {
+    use crate::downloads::{Failure, Quality, Song, Status, Tools};
+    let songs: Vec<Song> = app
+        .home
+        .top_tracks
+        .get()
+        .into_iter()
+        .flatten()
+        .filter_map(|track| Song::new(track, None))
+        .take(7)
+        .collect();
+    let folder = std::path::Path::new("Music");
+    app.downloads.add(songs, folder, Quality::default());
+    app.downloads.tools = Tools::Ready;
+    let states = [
+        Status::Downloading(0.62),
+        Status::Converting,
+        Status::Waiting,
+        Status::Done(folder.join("Song.mp3")),
+        Status::Failed(Failure::NoMatch),
+        Status::Failed(Failure::Refused("Sign in to confirm your age".into())),
+        Status::Cancelled,
+    ];
+    let ids: Vec<u64> = app
+        .downloads
+        .entries()
+        .iter()
+        .map(|entry| entry.order.id)
+        .collect();
+    for (id, state) in ids.into_iter().zip(states) {
+        app.downloads.update(id, state);
+    }
+}
+
 /// Select sample pages and UI states for deterministic, unauthenticated demos.
 /// The By You fixtures cover owned rows and an intentionally unmatched search.
 #[cfg(feature = "demo")]
@@ -1497,6 +1533,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             }
             "devices" => app.show_devices = true,
             "equalizer" => app.show_equalizer = true,
+            "downloads" => {
+                app.open(Page::Downloads);
+                sample_downloads(app);
+            }
+            "downloads-tools" => {
+                app.open(Page::Downloads);
+                sample_downloads(app);
+                app.downloads.tools = crate::downloads::Tools::Missing;
+            }
             // Home while Spotify has yet to answer for its shelves.
             "home-loading" => {
                 app.home.recently_played = Loadable::Loading;
@@ -6209,6 +6254,188 @@ mod tests {
         click(&mut app, "Done", Role::Button);
         assert_eq!(asked(&app), ["drive", "day"]);
         assert_eq!(app.is_saved(&now), Some(true), "it stays liked");
+        app.backend.shutdown();
+    }
+
+    /// Draws `menu` in a window of its own and clicks its Download entry.
+    fn click_download(
+        case: &str,
+        menu: impl Fn(&mut fastframe_ui::MenuUi<'_>, &mut App),
+    ) -> Vec<Action> {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app(&format!("download-menu-{case}"));
+        let draw = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 720.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    crate::ui::widgets::open_menu(ui, |ui| menu(ui, app));
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        draw(&mut app, vec![]);
+        let tree = draw(&mut app, vec![]);
+        let entry = accessible_node(&tree, "Download", Role::Button);
+        app.actions.clear();
+        let click = accessible_action(entry, AccessibleAction::Click, None);
+        draw(&mut app, vec![click]);
+        app.backend.shutdown();
+        std::mem::take(&mut app.actions)
+    }
+
+    #[test]
+    fn song_album_and_playlist_menus_offer_download() {
+        use crate::ui::widgets::{context_menu_items, item_menu, picked_menu};
+        let songs = [PlayableItem::Track(track(1)), PlayableItem::Track(track(2))];
+
+        let actions = click_download("song", |ui, app| {
+            item_menu(ui, app, &songs[0], None, None);
+        });
+        assert!(
+            matches!(actions.as_slice(), [Action::DownloadSongs(items)] if *items == songs[..1]),
+            "{actions:?}"
+        );
+        let actions = click_download("songs", |ui, app| {
+            picked_menu(ui, app, &songs, &[], None);
+        });
+        assert!(
+            matches!(actions.as_slice(), [Action::DownloadSongs(items)] if *items == songs),
+            "{actions:?}"
+        );
+        for (case, uri) in [
+            ("album", "spotify:album:a"),
+            ("playlist", "spotify:playlist:p"),
+        ] {
+            let actions = click_download(case, |ui, app| {
+                context_menu_items(ui, app, uri, "Name", None);
+            });
+            assert!(
+                matches!(
+                    actions.as_slice(),
+                    [Action::DownloadCollection { uri: asked, name }]
+                        if asked == uri && name == "Name"
+                ),
+                "{actions:?}"
+            );
+        }
+    }
+
+    /// The first download asks for the programs it needs: it waits, and the
+    /// page that offers them opens. With them here, two songs run at once.
+    #[test]
+    fn downloads_wait_for_their_programs_then_run_two_at_a_time() {
+        use crate::backend::Event;
+        use crate::downloads::{Status, Tools};
+        let (ctx, mut app) = accessible_app("download-queue");
+        // The backend stays offline; its answers below are the test's own.
+        app.offline = false;
+        app.settings.download_folder = Some("Music".into());
+        app.open(Page::Home);
+        let songs = (1..=3).map(|n| PlayableItem::Track(track(n))).collect();
+        app.apply(Action::DownloadSongs(songs), &ctx);
+        assert_eq!(app.downloads.tools, Tools::Checking);
+        assert_eq!(app.downloads.unfinished(), 3);
+
+        app.actions.clear();
+        app.handle_backend_events(vec![Event::DownloadTools(Tools::Missing)]);
+        assert!(
+            matches!(app.actions.as_slice(), [Action::Open(Page::Downloads)]),
+            "{:?}",
+            app.actions
+        );
+        let active = |app: &App| {
+            let entries = app.downloads.entries();
+            entries.iter().filter(|e| e.status.active()).count()
+        };
+        assert_eq!(active(&app), 0);
+
+        app.handle_backend_events(vec![Event::DownloadTools(Tools::Ready)]);
+        assert_eq!(active(&app), 2);
+        let first = app.downloads.entries()[0].order.id;
+        app.handle_backend_events(vec![Event::Download {
+            id: first,
+            status: Status::Done("Music/a.mp3".into()),
+        }]);
+        assert_eq!(active(&app), 2, "the third takes the free place");
+        app.apply(Action::CancelDownloads, &ctx);
+        assert_eq!(app.downloads.unfinished(), 0);
+        app.apply(Action::ClearDownloads, &ctx);
+        assert!(app.downloads.entries().is_empty());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_downloaded_collection_gets_a_folder_with_a_safe_name() {
+        use crate::backend::Event;
+        let (ctx, mut app) = accessible_app("download-collection");
+        // The backend stays offline; its answers below are the test's own.
+        app.offline = false;
+        app.settings.download_folder = Some("Music".into());
+        app.apply(
+            Action::DownloadCollection {
+                uri: "spotify:playlist:p".into(),
+                name: "Best: of/2026".into(),
+            },
+            &ctx,
+        );
+        assert_eq!(app.downloads.reading, 1);
+        let song = crate::downloads::Song::new(&track(1), None).unwrap();
+        app.handle_backend_events(vec![Event::DownloadSongs {
+            folder: "../Best: of/2026".into(),
+            result: Ok(vec![song]),
+        }]);
+        assert_eq!(app.downloads.reading, 0);
+        let target = &app.downloads.entries()[0].order.target;
+        let inside = target.strip_prefix("Music").expect("inside the folder");
+        assert_eq!(inside.components().count(), 2, "{}", target.display());
+        assert!(
+            inside
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))),
+            "{}",
+            target.display()
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_downloads_page_says_what_became_of_each_song() {
+        let (ctx, mut app) = accessible_app("downloads-page");
+        sample_downloads(&mut app);
+        let view = crate::ui::downloads::page;
+        view_frame(&ctx, &mut app, vec![], view);
+        let text = view_frame(&ctx, &mut app, vec![], view);
+        for words in [
+            "62%",
+            "Converting…",
+            "Waiting",
+            "Saved",
+            "No matching recording found",
+            "Cancelled",
+        ] {
+            assert!(text.iter().any(|(text, _)| text == words), "{words}");
+        }
+        app.actions.clear();
+        let cancel = sidebar_text(&text, "Cancel all").center();
+        view_frame(
+            &ctx,
+            &mut app,
+            pointer_click(cancel, egui::PointerButton::Primary),
+            view,
+        );
+        assert!(
+            matches!(app.actions.as_slice(), [Action::CancelDownloads]),
+            "{:?}",
+            app.actions
+        );
         app.backend.shutdown();
     }
 

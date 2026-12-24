@@ -1883,6 +1883,10 @@ pub struct SessionState {
     pub last_queue_rows: Vec<crate::api::models::PlayableItem>,
     /// Sidebar folders rolled up, by their rootlist ids.
     pub collapsed_folders: Vec<String>,
+    /// How far each song's words are shifted, in milliseconds, the latest
+    /// changed last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lyrics_offsets: Vec<(String, i32)>,
     /// Last good playlist tree, scoped to the account that supplied it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rootlist: Option<CachedRootlist>,

@@ -880,7 +880,8 @@ fn sample_lyrics() -> crate::lyrics::Lyrics {
             })
             .collect(),
         synced: true,
-        instrumental: false,
+        source: Some(crate::lyrics::Source::Lrclib),
+        ..Default::default()
     }
 }
 
@@ -1991,6 +1992,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.show_lyrics_panel = true;
                 app.lyrics_fullscreen = Some(false);
             }
+            // The controls that shift the words against the song. Give it
+            // after one of the lyrics surfaces.
+            "lyrics-timing" => {
+                app.show_lyrics_timing = true;
+                app.actions.push(Action::ShiftLyrics(300));
+            }
             // Emoji in titles, artists, playlist names and lyrics: joined
             // sequences, skin tones, flags and keycaps. Give it after
             // `lyrics` to put emoji in the words too.
@@ -3090,6 +3097,48 @@ mod tests {
                 vec![accessible_action(close, AccessibleAction::Click, None)],
             );
             assert!(!app.show_queue_panel);
+            app.backend.shutdown();
+        }
+    }
+
+    /// The clock opens the controls, and they move the playing song's words
+    /// in the panel and in full screen alike.
+    #[test]
+    fn the_words_are_shifted_from_the_panel_and_from_full_screen() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        for fullscreen in [false, true] {
+            let (ctx, mut app) = accessible_app(&format!("lyrics-timing-{fullscreen}"));
+            app.show_lyrics_panel = true;
+            app.lyrics_uri = app.now_playing().map(|now| now.uri);
+            app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+            app.lyrics_fullscreen = fullscreen.then_some(false);
+            accessible_frame(&ctx, &mut app, vec![]);
+            let press = |app: &mut App, label: &str| {
+                let tree = accessible_frame(&ctx, app, vec![]);
+                let button = accessible_node(&tree, label, Role::Button);
+                let click = accessible_action(button, AccessibleAction::Click, None);
+                accessible_frame(&ctx, app, vec![click]);
+            };
+            let now = app.now_playing().unwrap();
+            press(&mut app, "Lyrics timing");
+            press(&mut app, "Lyrics earlier");
+            press(&mut app, "Lyrics earlier");
+            assert_eq!(app.lyrics_offset(&now), 200);
+            press(&mut app, "Lyrics later");
+            assert_eq!(app.lyrics_offset(&now), 100);
+            press(&mut app, "Reset lyrics timing");
+            assert_eq!(app.lyrics_offset(&now), 0);
+
+            // Words without times have nothing to shift.
+            let mut plain = sample_lyrics();
+            plain.synced = false;
+            app.lyrics = Loadable::Loaded(Some(plain));
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let named = |label: &str| {
+                let mut nodes = tree.nodes.iter();
+                nodes.any(|(_, node)| node.label() == Some(label))
+            };
+            assert!(!named("Lyrics timing") && !named("Lyrics earlier"));
             app.backend.shutdown();
         }
     }

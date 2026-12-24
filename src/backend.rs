@@ -1049,6 +1049,9 @@ pub struct LyricsRequest {
     /// The local file a `spotify:local:` track plays from, whose own
     /// lyrics come before LRCLIB's.
     pub local_file: Option<std::path::PathBuf>,
+    /// Starred out words are looked for elsewhere, as uncensored recordings
+    /// are played.
+    pub uncensored: bool,
 }
 
 pub enum Event {
@@ -5105,7 +5108,8 @@ impl Worker {
         tokio::spawn(async move {
             // A local file's own words go first, then Spotify's: they
             // follow the recording exactly. Everything else, a signed-out
-            // session included, falls back to LRCLIB.
+            // session and words Spotify has no timing for included, goes to
+            // LRCLIB and the other services.
             let own = match request.local_file {
                 Some(file) => tokio::task::spawn_blocking(move || crate::local_tags::lyrics(&file))
                     .await
@@ -5113,17 +5117,22 @@ impl Worker {
                     .flatten(),
                 None => None,
             };
-            let exact = match own {
-                Some(found) => Some(found),
+            let spotify = match &own {
+                Some(_) => None,
                 None => spotify_lyrics(engine, &request.uri, &cache_dir).await,
             };
-            let result = match exact {
+            let uncensored = request.uncensored;
+            let settled = |found: &crate::lyrics::Lyrics| crate::lyrics::settles(found, uncensored);
+            let result = match own.or_else(|| spotify.clone().filter(settled)) {
                 Some(found) => Ok(Some(found)),
                 None => match http {
-                    Ok(http) => crate::lyrics::fetch(&http, &cache_dir, &request.query)
-                        .await
-                        .map_err(|error| format!("{error:#}")),
-                    Err(error) => Err(error),
+                    Ok(http) => {
+                        let query = &request.query;
+                        crate::lyrics::fetch(&http, &cache_dir, query, spotify, uncensored)
+                            .await
+                            .map_err(|error| format!("{error:#}"))
+                    }
+                    Err(error) => spotify.map(Some).ok_or(error),
                 },
             };
             let _ = events.send(Event::Lyrics {

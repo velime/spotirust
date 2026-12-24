@@ -5070,3 +5070,29 @@ msgstr ""
 #: src/ui/winamp/milkdrop.rs
 msgid "Full screen with lyrics"
 msgstr ""
+
+#: src/ui/lyrics.rs
+msgid "Lyrics timing"
+msgstr ""
+
+#: src/ui/lyrics.rs
+msgid "Lyrics later"
+msgstr ""
+
+#: src/ui/lyrics.rs
+msgid "Lyrics earlier"
+msgstr ""
+
+#: src/ui/lyrics.rs
+#, rust-format
+msgid "{seconds} s"
+msgstr ""
+
+#: src/ui/lyrics.rs
+msgid "Reset lyrics timing"
+msgstr ""
+
+#: src/ui/lyrics.rs
+#, rust-format
+msgid "Lyrics from {source}"
+msgstr ""

@@ -1,12 +1,16 @@
-//! Lyrics for the playing track, from Spotify, a local file or LRCLIB.
+//! Lyrics for the playing track, from Spotify, a local file, LRCLIB or one of
+//! the services in [`sources`].
 //!
 //! [LRCLIB](https://lrclib.net) provides plain and LRC-synced lyrics without an
 //! account or key. Spotifast tries Spotify's transcription first when the
-//! playback session is signed in, then LRCLIB.
+//! playback session is signed in, then LRCLIB, then the others. Timed words
+//! win over plain ones whoever has them.
 //!
 //! Matching starts with an exact lookup, then ranks search results. Track
 //! length is the strongest signal for distinguishing versions with the same
 //! title.
+
+mod sources;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -58,9 +62,55 @@ pub struct Lyrics {
     pub synced: bool,
     /// The database knows there are no words.
     pub instrumental: bool,
+    /// Who has them; unknown in answers cached before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+}
+
+/// Where lyrics come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Spotify,
+    Lrclib,
+    LrcRed,
+    Netease,
+    Genius,
+}
+
+impl Source {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Spotify => "Spotify",
+            Self::Lrclib => "LRCLIB",
+            Self::LrcRed => "lrc.red",
+            Self::Netease => "NetEase",
+            Self::Genius => "Genius",
+        }
+    }
+}
+
+/// A shift of the words against the song, kept per recording.
+pub const MAX_OFFSET_MS: i32 = 30_000;
+/// One press of an offset button.
+pub const OFFSET_STEP_MS: i32 = 100;
+
+/// When `at_ms` of the song comes for words brought forward by `offset_ms`.
+pub fn shifted(at_ms: u32, offset_ms: i32) -> u32 {
+    at_ms.saturating_add_signed(offset_ms)
+}
+
+/// The shift as the panel shows it, such as `+0.3`.
+pub fn offset_label(offset_ms: i32) -> String {
+    format!("{:+.1}", f64::from(offset_ms) / 1000.0)
 }
 
 impl Lyrics {
+    /// Words with letters starred out, as in a clean version's transcription.
+    fn censored(&self) -> bool {
+        self.lines.iter().any(|line| line.text.contains("**"))
+    }
+
     /// The line being sung at `position_ms`, or `None` before the first one
     /// starts and for lyrics without timing.
     pub fn active_line(&self, position_ms: u32) -> Option<usize> {
@@ -109,7 +159,8 @@ pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
     Some(Lyrics {
         lines,
         synced,
-        instrumental: false,
+        source: Some(Source::Spotify),
+        ..Lyrics::default()
     })
 }
 
@@ -142,13 +193,76 @@ pub fn previously_found(path: &Path) -> Option<Lyrics> {
     read_cache_contents(path).flatten()
 }
 
-/// Fetches lyrics for `query`, using the disk cache when available.
+/// How long LRCLIB has to answer alone; it goes down for minutes at a time.
+const HEAD_START: Duration = Duration::from_secs(4);
+
+/// Whether `spotify`'s words are the ones to show without asking anyone else.
+pub fn settles(spotify: &Lyrics, uncensored: bool) -> bool {
+    spotify.instrumental || spotify.synced && !(uncensored && spotify.censored())
+}
+
+/// Fetches lyrics for `query`, using the disk cache when available: timed
+/// words from whoever has them, then the plain ones, `spotify`'s first.
+/// `uncensored` asks for words without stars when there are any.
 pub async fn fetch(
     http: &reqwest::Client,
     cache_dir: &Path,
     query: &Query,
+    spotify: Option<Lyrics>,
+    uncensored: bool,
 ) -> Result<Option<Lyrics>> {
-    fetch_from(http, API, cache_dir, query).await
+    let services = sources::Services::default();
+    let lrclib = std::pin::pin!(fetch_from(http, API, cache_dir, query));
+    fetch_with(
+        http, &services, cache_dir, query, spotify, uncensored, lrclib,
+    )
+    .await
+}
+
+async fn fetch_with(
+    http: &reqwest::Client,
+    services: &sources::Services,
+    cache_dir: &Path,
+    query: &Query,
+    spotify: Option<Lyrics>,
+    uncensored: bool,
+    mut lrclib: std::pin::Pin<&mut impl Future<Output = Result<Option<Lyrics>>>>,
+) -> Result<Option<Lyrics>> {
+    let settled = |lyrics: &Lyrics| settles(lyrics, uncensored);
+    let first = tokio::time::timeout(HEAD_START, &mut lrclib).await.ok();
+    if let Some(Ok(Some(found))) = &first
+        && settled(found)
+    {
+        return Ok(Some(found.clone()));
+    }
+    let timed = sources::timed(http, services, cache_dir, query).await;
+    if let Some(found) = timed.as_ref().filter(|found| settled(found)) {
+        return Ok(Some(found.clone()));
+    }
+    let (lrclib, failure) = match match first {
+        Some(answer) => answer,
+        None => lrclib.await,
+    } {
+        Ok(found) => (found, None),
+        Err(error) => (None, Some(error)),
+    };
+    if let Some(found) = lrclib.as_ref().filter(|found| settled(found)) {
+        return Ok(Some(found.clone()));
+    }
+    // Starred words that follow the song are still better than plain ones.
+    let known = [spotify, lrclib, timed];
+    let known = known.into_iter().flatten().collect::<Vec<_>>();
+    if let Some(found) = known.iter().find(|found| found.synced).or(known.first()) {
+        return Ok(Some(found.clone()));
+    }
+    match (
+        sources::words(http, services, cache_dir, query).await,
+        failure,
+    ) {
+        (Some(found), _) => Ok(Some(found)),
+        (None, Some(error)) => Err(error),
+        (None, None) => Ok(None),
+    }
 }
 
 async fn fetch_from(
@@ -349,6 +463,7 @@ impl Record {
         if self.instrumental {
             return Some(Lyrics {
                 instrumental: true,
+                source: Some(Source::Lrclib),
                 ..Lyrics::default()
             });
         }
@@ -358,7 +473,8 @@ impl Record {
                 return Some(Lyrics {
                     lines,
                     synced: true,
-                    instrumental: false,
+                    source: Some(Source::Lrclib),
+                    ..Lyrics::default()
                 });
             }
         }
@@ -371,8 +487,8 @@ impl Record {
                     text: line.trim_end().to_string(),
                 })
                 .collect(),
-            synced: false,
-            instrumental: false,
+            source: Some(Source::Lrclib),
+            ..Lyrics::default()
         })
     }
 }
@@ -656,7 +772,7 @@ pub fn from_text(text: &str) -> Option<Lyrics> {
         return Some(Lyrics {
             lines: timed,
             synced: true,
-            instrumental: false,
+            ..Lyrics::default()
         });
     }
     Some(Lyrics {
@@ -668,8 +784,7 @@ pub fn from_text(text: &str) -> Option<Lyrics> {
                 text: line.trim_end().to_string(),
             })
             .collect(),
-        synced: false,
-        instrumental: false,
+        ..Lyrics::default()
     })
 }
 
@@ -1045,6 +1160,88 @@ mod tests {
         assert!(pick(vec![record("Song", "Artist", 400.0, true)], &query).is_none());
     }
 
+    fn lyrics(text: &str, source: Source) -> Lyrics {
+        Lyrics {
+            source: Some(source),
+            ..from_text(text).unwrap()
+        }
+    }
+
+    /// Whose words are shown, given what Spotify and LRCLIB have and with the
+    /// other services having nothing.
+    async fn shown(
+        name: &str,
+        spotify: Option<Lyrics>,
+        uncensored: bool,
+        lrclib: Result<Option<Lyrics>>,
+    ) -> Result<Option<Source>> {
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
+        let root = std::env::temp_dir().join(format!("spotifast-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let query = outage_query();
+        // Everything else already said it has nothing.
+        for kind in ["timed", "genius"] {
+            write_cache(
+                &root.join(format!("{kind}-{}.json", cache_key(&query))),
+                &None,
+            );
+        }
+        let answer = std::pin::pin!(async { lrclib });
+        let services = sources::Services::default();
+        let found = fetch_with(&http, &services, &root, &query, spotify, uncensored, answer).await;
+        std::fs::remove_dir_all(&root).unwrap();
+        found.map(|found| found.and_then(|found| found.source))
+    }
+
+    #[tokio::test]
+    async fn timed_words_win_whoever_has_them() {
+        let plain = |source| Some(lyrics("Words", source));
+        let timed = |source| Some(lyrics("[00:01.00]Words", source));
+        let starred = |source| Some(lyrics("[00:01.00]W***s", source));
+        use Source::{Lrclib, Spotify};
+        for (name, spotify, uncensored, lrclib, expected) in [
+            ("ly-a", plain(Spotify), false, timed(Lrclib), Some(Lrclib)),
+            ("ly-b", plain(Spotify), false, plain(Lrclib), Some(Spotify)),
+            ("ly-c", None, false, plain(Lrclib), Some(Lrclib)),
+            ("ly-d", starred(Spotify), true, timed(Lrclib), Some(Lrclib)),
+            ("ly-e", starred(Spotify), true, plain(Lrclib), Some(Spotify)),
+            ("ly-f", None, false, None, None),
+        ] {
+            let found = shown(name, spotify, uncensored, Ok(lrclib)).await.unwrap();
+            assert_eq!(found, expected, "{name}");
+        }
+        // An outage shows only when nobody else had anything.
+        let outage = || Err(anyhow::anyhow!("LRCLIB is down"));
+        assert!(shown("ly-g", None, false, outage()).await.is_err());
+        let found = shown("ly-h", plain(Spotify), false, outage()).await;
+        assert_eq!(found.unwrap(), Some(Spotify));
+    }
+
+    #[test]
+    fn stars_send_the_search_on_only_for_uncensored_songs() {
+        let starred = lyrics("[00:01.00]W***s", Source::Spotify);
+        assert!(settles(&starred, false));
+        assert!(!settles(&starred, true));
+        assert!(!settles(&lyrics("Words", Source::Spotify), false));
+        assert!(settles(&lyrics("[00:01.00]A * B", Source::Spotify), true));
+    }
+
+    #[test]
+    fn a_shift_moves_the_words_and_reads_plainly() {
+        assert_eq!(shifted(5_000, 300), 5_300);
+        assert_eq!(shifted(100, -300), 0);
+        assert_eq!(offset_label(300), "+0.3");
+        assert_eq!(offset_label(-1_200), "-1.2");
+        assert_eq!(offset_label(0), "+0.0");
+    }
+
+    #[test]
+    fn answers_cached_before_the_source_was_kept_still_read() {
+        let old = r#"{"found":{"lines":[{"at_ms":null,"text":"a"}],"synced":false,"instrumental":false}}"#;
+        let read: Cached = serde_json::from_str(old).unwrap();
+        assert_eq!(read.found.unwrap().source, None);
+    }
+
     #[test]
     fn lrc_lines_parse_and_sort() {
         let lines = parse_lrc(
@@ -1062,7 +1259,7 @@ mod tests {
         let lyrics = Lyrics {
             lines: parse_lrc("[00:05]a\n[00:10]b\n[00:15]c"),
             synced: true,
-            instrumental: false,
+            ..Lyrics::default()
         };
         assert_eq!(lyrics.active_line(0), None);
         assert_eq!(lyrics.active_line(5_000), Some(0));
@@ -1070,8 +1267,7 @@ mod tests {
         assert_eq!(lyrics.active_line(99_000), Some(2));
         let plain = Lyrics {
             lines: vec![Line::default()],
-            synced: false,
-            instrumental: false,
+            ..Lyrics::default()
         };
         assert_eq!(plain.active_line(5_000), None);
     }

@@ -1019,6 +1019,10 @@ pub struct App {
     pending_pastes: Vec<PendingPaste>,
     /// Sidebar folders rolled up, by their rootlist ids.
     pub collapsed_folders: Vec<String>,
+    /// How far each recording's words are shifted, the latest changed last.
+    lyrics_offsets: Vec<(String, i32)>,
+    /// The shift's controls are open in the lyrics.
+    pub show_lyrics_timing: bool,
     /// A newer release than this build, once GitHub has said so.
     pub update: Option<crate::updates::Release>,
     last_update_check: Option<Instant>,
@@ -1657,6 +1661,8 @@ impl App {
             copied_songs: Vec::new(),
             pending_pastes: Vec::new(),
             collapsed_folders: session.collapsed_folders.clone(),
+            lyrics_offsets: session.lyrics_offsets.clone(),
+            show_lyrics_timing: false,
             update: None,
             last_update_check: None,
             update_checking: false,
@@ -2826,6 +2832,46 @@ impl App {
     /// Whether `now` is heard in its uncensored recording.
     pub fn is_uncensored(&self, now: &NowPlaying) -> bool {
         now.local && self.local.uncensored_uri.as_deref() == Some(now.uri.as_str())
+    }
+
+    /// What the shift of a song's words is kept under. An uncensored
+    /// recording starts at a moment of its own, so it has its own.
+    fn lyrics_offset_key(&self, now: &NowPlaying) -> String {
+        if self.is_uncensored(now) {
+            format!("{}#uncensored", now.uri)
+        } else {
+            now.uri.clone()
+        }
+    }
+
+    /// How far the playing song's words are brought forward, in milliseconds.
+    pub fn lyrics_offset(&self, now: &NowPlaying) -> i32 {
+        let key = self.lyrics_offset_key(now);
+        self.lyrics_offsets
+            .iter()
+            .find(|(song, _)| *song == key)
+            .map_or(0, |(_, offset)| *offset)
+    }
+
+    fn set_lyrics_offset(&mut self, offset_ms: i32) {
+        /// Songs whose shift is remembered.
+        const KEPT: usize = 500;
+        let Some(now) = self.now_playing() else {
+            return;
+        };
+        let key = self.lyrics_offset_key(&now);
+        self.lyrics_offsets.retain(|(song, _)| *song != key);
+        let limit = crate::lyrics::MAX_OFFSET_MS;
+        let offset_ms = offset_ms.clamp(-limit, limit);
+        if offset_ms != 0 {
+            if self.lyrics_offsets.len() >= KEPT {
+                self.lyrics_offsets.remove(0);
+            }
+            self.lyrics_offsets.push((key, offset_ms));
+        }
+        self.session_dirty = true;
+        // The line being sung may be another one now.
+        self.lyrics_line_shown = None;
     }
 
     /// The colour to tint the interface with, from the playing art.
@@ -4823,6 +4869,7 @@ impl App {
                 duration_ms: now.duration_ms,
             },
             local_file,
+            uncensored: self.settings.anticensor,
         })));
     }
 
@@ -14338,6 +14385,13 @@ impl App {
                 self.lyrics_line_shown = None;
             }
             Action::PauseLyricsFollow => self.lyrics_following = false,
+            Action::ToggleLyricsTiming => self.show_lyrics_timing = !self.show_lyrics_timing,
+            Action::ShiftLyrics(by) => {
+                if let Some(now) = self.now_playing() {
+                    self.set_lyrics_offset(self.lyrics_offset(&now).saturating_add(by));
+                }
+            }
+            Action::ResetLyricsShift => self.set_lyrics_offset(0),
             Action::RetryLyrics => {
                 self.lyrics_retries = 0;
                 self.request_lyrics();
@@ -16092,6 +16146,7 @@ impl App {
                 last_track: self.resume_track.clone(),
                 last_position_ms: self.resume_position_ms,
                 collapsed_folders: self.collapsed_folders.clone(),
+                lyrics_offsets: self.lyrics_offsets.clone(),
                 rootlist: self.rootlist_cache.clone(),
                 last_added_queue: if self.resume_queue.is_empty() {
                     self.manual_queue.clone()
@@ -17542,7 +17597,7 @@ mod tests {
                     })
                     .collect(),
                 synced: true,
-                instrumental: false,
+                ..Default::default()
             }));
             if let Some(remote) = &mut app.remote {
                 remote.state.is_playing = false;
@@ -30969,6 +31024,56 @@ mod tests {
         // Soloist's session is its own, and nothing is pushed for it here.
         app.settings.soloist_enabled = true;
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_IDLE, false));
+    }
+
+    /// The shift is kept for the song it was made for, moves the line being
+    /// sung, and comes back with the next start.
+    #[test]
+    fn a_shift_of_the_words_belongs_to_one_recording() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        let play = |app: &mut App, uri: &str| {
+            app.local.connected = true;
+            app.local.playback = Playback::Playing;
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                ..Default::default()
+            });
+        };
+        play(&mut app, "spotify:track:a");
+        let now = app.now_playing().unwrap();
+        for _ in 0..3 {
+            app.apply(Action::ShiftLyrics(crate::lyrics::OFFSET_STEP_MS), &ctx);
+        }
+        assert_eq!(app.lyrics_offset(&now), 300);
+        assert!(app.session_dirty, "it is saved");
+        app.apply(Action::ShiftLyrics(i32::MIN), &ctx);
+        assert_eq!(app.lyrics_offset(&now), -crate::lyrics::MAX_OFFSET_MS);
+        app.apply(Action::ShiftLyrics(500), &ctx);
+
+        // The uncensored recording of the same song starts elsewhere.
+        app.local.uncensored_uri = Some(now.uri.clone());
+        assert_eq!(app.lyrics_offset(&now), 0);
+        app.apply(Action::ShiftLyrics(-200), &ctx);
+        assert_eq!(app.lyrics_offset(&now), -200);
+        app.apply(Action::ResetLyricsShift, &ctx);
+        assert_eq!(app.lyrics_offset(&now), 0);
+        app.local.uncensored_uri = None;
+        assert_eq!(
+            app.lyrics_offset(&now),
+            500 - crate::lyrics::MAX_OFFSET_MS,
+            "the other's was not touched"
+        );
+        play(&mut app, "spotify:track:b");
+        assert_eq!(app.lyrics_offset(&app.now_playing().unwrap()), 0);
+
+        let saved = crate::settings::SessionState {
+            lyrics_offsets: app.lyrics_offsets.clone(),
+            ..Default::default()
+        };
+        let read: crate::settings::SessionState =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(read.lyrics_offsets, app.lyrics_offsets);
     }
 
     /// The followers come with another read than the artist, in either order.

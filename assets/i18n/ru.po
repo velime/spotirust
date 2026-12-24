@@ -5030,3 +5030,23 @@ msgstr "Все"
 
 msgid "Full screen with lyrics"
 msgstr "Полный экран с текстом"
+
+msgid "Lyrics timing"
+msgstr "Сдвиг текста"
+
+msgid "Lyrics later"
+msgstr "Текст позже"
+
+msgid "Lyrics earlier"
+msgstr "Текст раньше"
+
+#, rust-format
+msgid "{seconds} s"
+msgstr "{seconds} с"
+
+msgid "Reset lyrics timing"
+msgstr "Убрать сдвиг текста"
+
+#, rust-format
+msgid "Lyrics from {source}"
+msgstr "Текст: {source}"

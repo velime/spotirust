@@ -3,7 +3,8 @@
 use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, pos2, vec2};
 
 use crate::app::App;
-use crate::i18n::{gettext, pgettext};
+use crate::i18n::{Locale, gettext, pgettext};
+use crate::lyrics::{Source, shifted};
 use crate::model::{Action, Loadable, Page};
 use crate::theme::{self, Icon};
 
@@ -389,6 +390,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                             );
                         },
                         |ui| {
+                            timing_button(app, ui, &palette);
                             if !app.lyrics_following
                                 && matches!(app.lyrics, Loadable::Loaded(Some(_)))
                                 && theme::pill_button(
@@ -403,6 +405,10 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                             }
                         },
                     );
+                    if app.show_lyrics_timing && timed_song(app).is_some() {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| timing_controls(app, ui, &palette));
+                    }
                     contents(app, ui);
                 });
         });
@@ -411,6 +417,100 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         app.settings.lyrics_width = current_width;
         app.actions.push(Action::SettingsChanged);
     }
+}
+
+/// The playing song, when its words follow it and so can be shifted.
+fn timed_song(app: &App) -> Option<crate::app::NowPlaying> {
+    matches!(&app.lyrics, Loadable::Loaded(Some(lyrics)) if lyrics.synced)
+        .then(|| app.now_playing())
+        .flatten()
+}
+
+/// Opens the shift's controls. It is lit while the song's words are shifted.
+fn timing_button(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+    let Some(now) = timed_song(app) else {
+        return;
+    };
+    let shifted = app.lyrics_offset(&now) != 0;
+    let color = if shifted || app.show_lyrics_timing {
+        palette.accent
+    } else {
+        palette.secondary
+    };
+    if theme::icon_button(
+        ui,
+        Icon::Clock,
+        16.0,
+        color,
+        palette.text,
+        &gettext(app.locale, "Lyrics timing"),
+    )
+    .clicked()
+    {
+        app.actions.push(Action::ToggleLyricsTiming);
+    }
+}
+
+/// Later, how far the words are shifted, earlier, and back to none.
+fn timing_controls(app: &mut App, ui: &mut egui::Ui, palette: &theme::Palette) {
+    let Some(now) = timed_song(app) else {
+        return;
+    };
+    let locale = app.locale;
+    let offset = app.lyrics_offset(&now);
+    let step = crate::lyrics::OFFSET_STEP_MS;
+    ui.spacing_mut().item_spacing.x = 4.0;
+    let mut button = |ui: &mut egui::Ui, icon, label: &str, action| {
+        if theme::icon_button(ui, icon, 16.0, palette.text, palette.secondary, label).clicked() {
+            app.actions.push(action);
+        }
+    };
+    button(
+        ui,
+        Icon::Minus,
+        &gettext(locale, "Lyrics later"),
+        Action::ShiftLyrics(-step),
+    );
+    let label = gettext(
+        locale,
+        // Translators: How far the lyrics are shifted. {seconds} is a number such as +0.3.
+        "{seconds} s",
+    )
+    .replace("{seconds}", &crate::lyrics::offset_label(offset));
+    // Wide enough for any shift, so the buttons stay put under the pointer.
+    ui.allocate_ui_with_layout(
+        vec2(56.0, 28.0),
+        Layout::centered_and_justified(egui::Direction::LeftToRight),
+        |ui| theme::text(ui, label, theme::medium(13.0), palette.text),
+    );
+    button(
+        ui,
+        Icon::Plus,
+        &gettext(locale, "Lyrics earlier"),
+        Action::ShiftLyrics(step),
+    );
+    if offset != 0 {
+        button(
+            ui,
+            Icon::X,
+            &gettext(locale, "Reset lyrics timing"),
+            Action::ResetLyricsShift,
+        );
+    }
+}
+
+/// Who the words come from, under the last of them. Returns its bottom.
+fn credit(ui: &mut egui::Ui, locale: Locale, source: Source, color: Color32) -> f32 {
+    let text = gettext(
+        locale,
+        // Translators: {source} is a service such as Spotify, LRCLIB or Genius.
+        "Lyrics from {source}",
+    )
+    .replace("{source}", source.name());
+    ui.add_space(8.0);
+    theme::text(ui, text, theme::regular(12.0), color)
+        .rect
+        .bottom()
 }
 
 fn contents(app: &mut App, ui: &mut egui::Ui) {
@@ -495,7 +595,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
     };
 
-    let active = lyrics.active_line(now.position_ms);
+    let offset = app.lyrics_offset(&now);
+    let active = lyrics.active_line(shifted(now.position_ms, offset));
     let follow = app.lyrics_following && app.lyrics_line_shown != Some(active);
     // Keep the same metrics while the highlight moves between wrapped lines.
     let quiet = if !lyrics.synced {
@@ -578,12 +679,16 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     && response.clicked()
                     && let Some(at_ms) = line.at_ms
                 {
-                    app.actions.push(Action::Seek(at_ms));
+                    app.actions.push(Action::Seek(shifted(at_ms, -offset)));
                     app.lyrics_following = true;
                 }
                 if is_active && follow {
                     show_sung_line(ui, rect, None);
                 }
+                ui.add_space(LINE_GAP);
+            }
+            if let Some(source) = lyrics.source {
+                last_bottom = credit(ui, app.locale, source, palette.dim);
                 ui.add_space(LINE_GAP);
             }
             // Words without timing can only be followed by the clock: sit
@@ -989,16 +1094,59 @@ fn cover_opens_immersive(app: &mut App, ui: &egui::Ui, cover: Rect, art: bool) {
     let _ = (app, ui, cover, art);
 }
 
+/// The black theme's full screen lyrics: nothing behind the words, what was
+/// sung in white, and what is to come in the cover's colour. MilkDrop behind
+/// them keeps the other look, whose quiet lines read over any picture.
+fn blackout(app: &App) -> bool {
+    app.palette.window == Color32::BLACK && !app.milkdrop_behind_lyrics()
+}
+
+/// The cover's colour, light enough to read on black. A cover without one
+/// gives a quiet grey: a light one would pass for the lines already sung.
+fn to_come(tint: Option<Color32>) -> Color32 {
+    /// Of the brightest channel; the hue stays.
+    const LIGHT: f32 = 225.0;
+    let [r, g, b, _] = tint.unwrap_or(Color32::BLACK).to_srgba_unmultiplied();
+    let most = f32::from(r.max(g).max(b));
+    let least = f32::from(r.min(g).min(b));
+    if most - least < most.max(1.0) * 0.15 {
+        return Color32::from_gray(120);
+    }
+    // A deep blue at full strength is still dark, so some white goes in.
+    let channel = |value: u8| (f32::from(value) * LIGHT / most * 0.8 + 45.0) as u8;
+    Color32::from_rgb(channel(r), channel(g), channel(b))
+}
+
+/// Light around `galley`, drawn before the words themselves.
+fn glow(ui: &egui::Ui, at: egui::Pos2, galley: &std::sync::Arc<egui::Galley>, strength: f32) {
+    if strength <= 0.0 {
+        return;
+    }
+    for (radius, alpha) in [(2.0, 13.0), (4.5, 8.0), (7.0, 4.0)] {
+        let color = Color32::from_white_alpha((alpha * strength) as u8);
+        for step in 0..8 {
+            let angle = std::f32::consts::TAU * step as f32 / 8.0;
+            let offset = egui::Vec2::angled(angle) * radius;
+            ui.painter()
+                .galley_with_override_text_color(at + offset, galley.clone(), color);
+        }
+    }
+}
+
 fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     theme::apply_local(ui, &theme::Palette::dark());
     #[cfg(feature = "milkdrop")]
     if milkdrop_backdrop(app, ui, rect) {
         return;
     }
+    let painter = ui.painter().with_clip_rect(rect);
+    if blackout(app) {
+        painter.rect_filled(rect, 0.0, Color32::BLACK);
+        return;
+    }
     let art = app
         .now_playing()
         .and_then(|now| preferred_backdrop_art(now.art_small, now.art_url));
-    let painter = ui.painter().with_clip_rect(rect);
     let image = app
         .lyrics_backdrop
         .texture(ui.ctx(), app.backend.art(), art.as_deref())
@@ -1113,6 +1261,14 @@ fn fullscreen_header(app: &mut App, ui: &mut egui::Ui) {
             {
                 app.actions.push(Action::FollowLyrics);
             }
+            timing_button(app, ui, &palette);
+            if app.show_lyrics_timing {
+                ui.allocate_ui_with_layout(
+                    vec2(168.0, 32.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| timing_controls(app, ui, &palette),
+                );
+            }
         });
     });
 }
@@ -1211,7 +1367,9 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
         Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
     };
 
-    let active = lyrics.active_line(now.position_ms);
+    let offset = app.lyrics_offset(&now);
+    let position = shifted(now.position_ms, offset);
+    let active = lyrics.active_line(position);
     // A Follow click resets the remembered line after drawing. Other frames
     // record the shown line before any line-click action restores following.
     if !app
@@ -1243,6 +1401,13 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
         } else {
             0.42
         });
+    let blackout = blackout(app);
+    let later = if blackout {
+        let art = now.art_small.clone().or_else(|| now.art_url.clone());
+        to_come(app.tint_for(art.as_deref()))
+    } else {
+        quiet
+    };
     ui.spacing_mut().scroll.fade.strength = 0.0;
     egui::ScrollArea::vertical()
         .id_salt(("fullscreen-lyrics-scroll", &now.uri))
@@ -1277,12 +1442,16 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                     is_active,
                     crate::motion::seconds(ui.ctx(), 0.3),
                 );
-                let color = if lyrics.synced {
-                    blend(quiet, app.palette.accent, lit)
-                } else {
+                let color = if !lyrics.synced {
                     palette.text
+                } else if !blackout {
+                    blend(quiet, app.palette.accent, lit)
+                } else if active.is_some_and(|active| index < active) {
+                    palette.text
+                } else {
+                    blend(later, palette.text, lit)
                 };
-                let grown = if lyrics.synced {
+                let grown = if lyrics.synced && !blackout {
                     1.0 + (SUNG_LINE_GROWTH - 1.0) * lit
                 } else {
                     1.0
@@ -1311,6 +1480,9 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 let response = ui
                     .scope(|ui| {
                         ui.multiply_opacity(edge * edge * (3.0 - 2.0 * edge));
+                        if blackout && is_active {
+                            glow(ui, ui.cursor().min, &galley, lit);
+                        }
                         ui.add(egui::Label::new(galley).sense(sense))
                     })
                     .inner;
@@ -1324,12 +1496,16 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                     && response.clicked()
                     && let Some(at_ms) = line.at_ms
                 {
-                    app.actions.push(Action::Seek(at_ms));
+                    app.actions.push(Action::Seek(shifted(at_ms, -offset)));
                     app.actions.push(Action::FollowLyrics);
                 }
                 if is_active && follow {
                     show_sung_line(ui, rect, Some(animation));
                 }
+                ui.add_space(FULLSCREEN_LINE_GAP);
+            }
+            if let Some(source) = lyrics.source {
+                last_bottom = credit(ui, app.locale, source, palette.text.gamma_multiply(0.6));
                 ui.add_space(FULLSCREEN_LINE_GAP);
             }
             // Words without timing can only be followed by the clock: sit
@@ -1368,18 +1544,38 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             .lines
             .iter()
             .filter_map(|line| line.at_ms)
-            .find(|at| *at > now.position_ms)
+            .find(|at| *at > position)
     {
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(u64::from(
-                next - now.position_ms,
-            )));
+            .request_repaint_after(std::time::Duration::from_millis(u64::from(next - position)));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{fullscreen_content_width, preferred_backdrop_art};
+
+    /// Any cover's colour reads on black and keeps its hue.
+    #[test]
+    fn the_lines_to_come_are_light_whatever_the_cover() {
+        use egui::Color32;
+        for tint in [(200, 120, 20), (10, 10, 60), (3, 40, 12)] {
+            let shown = super::to_come(Some(Color32::from_rgb(tint.0, tint.1, tint.2)));
+            assert!(shown.r().max(shown.g()).max(shown.b()) >= 200, "{shown:?}");
+            let order = |r: u8, g: u8, b: u8| (r >= g, g >= b, r >= b);
+            assert_eq!(
+                order(shown.r(), shown.g(), shown.b()),
+                order(tint.0, tint.1, tint.2)
+            );
+        }
+        for none in [
+            None,
+            Some(Color32::BLACK),
+            Some(Color32::from_rgb(240, 240, 235)),
+        ] {
+            assert_eq!(super::to_come(none), Color32::from_gray(120));
+        }
+    }
 
     /// The room past the last line is only what the centre of the line being
     /// sung still needs to reach its place: none when the lines below already

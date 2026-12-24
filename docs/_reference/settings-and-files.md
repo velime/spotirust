@@ -494,7 +494,7 @@ and `--demo-show` adds surfaces on top of it: a comma separated list of
 `collection-loading`, `shuffle-selected`, `shuffle-started`, `library-list`,
 `library-list-narrow`, `library-list-wide`, `library-grid`, `library-grid-narrow`,
 `library-grid-wide`, `eq-user-presets`, `start-in-tray`, `rtl`, `downloads`, `equalizer`,
-`lyrics-fullscreen-view`, `lyrics-fullscreen-instrumental`, `signed-out`, `connecting`,
+`lyrics-fullscreen-view`, `lyrics-fullscreen-instrumental`, `lyrics-timing`, `signed-out`, `connecting`,
 `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`, `sign-in-shared-retired`,
 `sign-in-unknown-client`, `sign-in-not-allowed`, `shared-grant`, and `own-app`. The Library variants show the list or cover grid with
 a normal, narrow, or wide sidebar and collapsed artwork for matching captures.
@@ -525,7 +525,8 @@ explicit `--demo-data` directory, its `config/settings.json` and
 `downloads` fills the Downloads page and `equalizer` opens the equalizer over
 the player bar.
 `lyrics-fullscreen-view` and `lyrics-fullscreen-instrumental` draw full-screen
-lyrics, with words or without, at the window's own size.
+lyrics, with words or without, at the window's own size. `lyrics-timing` after
+either of these or `lyrics` opens the controls that shift the words.
 `eq-user-presets` saves a sample equalizer preset and puts it in use.
 `start-in-tray` shows **Start with your computer** set to **In the tray**;
 demo mode never reads or changes the real login entry.

@@ -1402,6 +1402,13 @@ pub enum Action {
     FollowLyrics,
     PauseLyricsFollow,
     RetryLyrics,
+    /// Show or hide the controls that shift the words against the song.
+    ToggleLyricsTiming,
+    /// Bring the playing song's words forward by this many milliseconds, or
+    /// back for a negative number.
+    ShiftLyrics(i32),
+    /// Put the playing song's words back where their source has them.
+    ResetLyricsShift,
     /// Save these songs as files.
     DownloadSongs(Vec<PlayableItem>),
     /// Save every song of an album or playlist, in a folder of its name.

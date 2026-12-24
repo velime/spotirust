@@ -881,7 +881,15 @@ use your own Client ID, authorize it again in Settings as well.
 Choose the microphone button in the player bar, or press **L**, to open lyrics.
 A local file from a playlist shows the words in a `.lrc` file of the same name
 beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
-from LRCLIB by its artist, title, album and length.
+from LRCLIB by its artist, title, album and length. Where Spotify and LRCLIB
+have no words timed to the song, lrc.red and NetEase are asked, and Genius when
+nobody has any. The end of the lyrics says who they come from.
+
+If the words run ahead of the song or behind it, choose the clock beside **Song
+lyrics**, or at the top of the full-screen view, and move them by a tenth of a
+second at a time. The shift is remembered for that song. The uncensored
+recording of a song has a shift of its own.
+
 Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Follow** to resume it, or choose a line to jump to that part of the song.
 Scrolling to the end of synced lyrics removes the empty room once the lines
@@ -893,8 +901,9 @@ The expand button in the lyrics panel or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow
 window has no room for the player bar's button. Press **F** or **Esc**, or
 choose the shrink button, to return to your previous window size. Full-screen lyrics
-scroll smoothly and highlight the playing line automatically. Scrolling by
-hand pauses following; choose **Follow** to resume. Since 0.11.0, a wide
+scroll smoothly and highlight the playing line automatically. In the dark theme
+the words are on plain black, white once sung and in the cover's colour before
+that. Scrolling by hand pauses following; choose **Follow** to resume. Since 0.11.0, a wide
 window shows the song's cover beside the lyrics, the two centred together,
 and a song without words, such as an instrumental, shows just its cover in
 the middle of the screen.

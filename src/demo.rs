@@ -1496,6 +1496,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }
             }
             "devices" => app.show_devices = true,
+            "equalizer" => app.show_equalizer = true,
             // Home while Spotify has yet to answer for its shelves.
             "home-loading" => {
                 app.home.recently_played = Loadable::Loading;
@@ -6208,6 +6209,42 @@ mod tests {
         click(&mut app, "Done", Role::Button);
         assert_eq!(asked(&app), ["drive", "day"]);
         assert_eq!(app.is_saved(&now), Some(true), "it stays liked");
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_player_bar_opens_the_equalizer_and_escape_closes_it() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("equalizer-popup");
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let button = accessible_node(&tree, "Equalizer", Role::Button);
+        let click = accessible_action(button, egui::accesskit::Action::Click, None);
+        accessible_frame(&ctx, &mut app, vec![click]);
+        assert!(app.show_equalizer);
+        // An area measures itself on its first frame.
+        view_frame(&ctx, &mut app, vec![], App::frame_ui);
+        let text = view_frame(&ctx, &mut app, vec![], App::frame_ui);
+        assert!(text.iter().any(|(text, _)| text == "Pre"), "the sliders");
+        // On Windows Soloist's sound cannot be changed: it says so instead.
+        app.settings.soloist_enabled = true;
+        app.soloist_audio = false;
+        let popup = |app: &mut App, ui: &mut egui::Ui| crate::ui::equalizer::popup(app, ui.ctx());
+        view_frame(&ctx, &mut app, vec![], popup);
+        let text = view_frame(&ctx, &mut app, vec![], popup);
+        assert!(
+            text.iter()
+                .any(|(text, _)| text.contains("turn off Soloist in Settings")),
+            "{text:?}"
+        );
+        app.settings.soloist_enabled = false;
+        view_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::Escape, egui::Modifiers::NONE)],
+            App::frame_ui,
+        );
+        assert!(!app.show_equalizer);
         app.backend.shutdown();
     }
 

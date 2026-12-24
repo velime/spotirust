@@ -4929,5 +4929,8 @@ msgstr "Меню"
 msgid "Browse"
 msgstr "Обзор"
 
+msgid "The equalizer works with the built-in player. To use it, turn off Soloist in Settings."
+msgstr "Эквалайзер работает со встроенным плеером. Чтобы пользоваться им, выключи Soloist в настройках."
+
 msgid "How often the mini player's visualizer draws. Lower rates use fewer resources. MilkDrop has its own."
 msgstr "Как часто рисует визуализация мини-плеера. Низкая частота расходует меньше ресурсов. У MilkDrop своя частота."

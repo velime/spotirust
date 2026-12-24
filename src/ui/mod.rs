@@ -6,6 +6,7 @@ pub mod artist;
 pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
+pub mod equalizer;
 pub(crate) mod friends;
 pub mod home;
 mod keys;
@@ -76,6 +77,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         lyrics::immersive_click(app, ui);
         devices::popup(app, ctx);
+        equalizer::popup(app, ctx);
         dialogs::show(app, ctx);
         toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
         return;
@@ -118,6 +120,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     keep_room_for_panels(app, ctx);
     devices::popup(app, ctx);
+    equalizer::popup(app, ctx);
     dialogs::show(app, ctx);
     update::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette, app.locale);
@@ -406,7 +409,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Settings => settings::show(app, ui),
                             }
                         });
-                    if app.dialog.is_none() && !app.show_devices {
+                    if app.dialog.is_none() && !app.show_devices && !app.show_equalizer {
                         keys::scroll_page(ui);
                     }
                 },

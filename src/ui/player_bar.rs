@@ -791,7 +791,7 @@ const VOLUME_MIN: f32 = 48.0;
 const VOLUME_MAX: f32 = 92.0;
 const VOLUME_GAP: f32 = 8.0;
 // Output controls are mute, mini player and full screen. The panel controls
-// are devices, queue, lyrics and listening activity, with room for one more.
+// are devices, queue, lyrics, listening activity and the equalizer.
 const OUTPUT_WIDTH: f32 = 3.0 * EXTRA_PITCH + VOLUME_GAP + TRANSPORT_GAP;
 const PANEL_CONTROLS_WIDTH: f32 = 5.0 * EXTRA_PITCH;
 
@@ -1013,6 +1013,25 @@ fn panel_controls(
     }
     let space_for_button =
         |ui: &egui::Ui| ui.min_rect().left() - transport_right >= EXTRA_PITCH + TRANSPORT_GAP;
+    if space_for_button(ui) {
+        let equalizer = extra_button(
+            ui,
+            &palette,
+            Icon::Sliders,
+            app.show_equalizer || (app.settings.eq_on && app.audio_processing_available()),
+            &gettext(app.locale, "Equalizer"),
+        );
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique(super::equalizer::BUTTON_RECT_ID),
+                equalizer.rect,
+            )
+        });
+        if equalizer.clicked() {
+            app.actions.push(Action::ToggleEqualizerPopup);
+        }
+    }
+    // The top bar has this one too, so it is the first to give way.
     if space_for_button(ui)
         && extra_button(
             ui,

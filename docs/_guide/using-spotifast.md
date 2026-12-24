@@ -522,6 +522,11 @@ energy, and not at all while nobody can see the window: minimised, in the
 tray, with the display off or the screen locked. MilkDrop has its own frame
 rate.
 
+**Equalizer** in the player bar opens the ten bands, the presets and the
+curve, the same controls as **Settings > Equalizer**. It shapes the built-in
+player's sound on this computer. On Windows it does nothing for Soloist's
+sound, so with Soloist on the button says how to switch.
+
 Spotifast follows the system when it asks for less motion: **Animation
 effects** turned off in Windows, **Reduce motion** on macOS, or GNOME's
 **Animations** turned off. Its animations then show where they end at once:

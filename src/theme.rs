@@ -553,6 +553,7 @@ fastframe_icons::icons! {
         SkipBackFilled => "skip-back-filled",
         SkipForward => "skip-forward",
         SkipForwardFilled => "skip-forward-filled",
+        Sliders => "sliders-vertical",
         Smartphone => lucide "smartphone",
         Speaker => "speaker",
         Square => "square",
@@ -1195,6 +1196,15 @@ pub fn section_title(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Respo
 
 pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
     text(ui, label, regular(13.0), palette.secondary)
+}
+
+/// A sentence or two, on as many lines as they need.
+pub fn paragraph(ui: &mut egui::Ui, label: &str, color: Color32) -> Response {
+    ui.add(
+        egui::Label::new(egui::RichText::new(label).font(regular(13.0)).color(color))
+            .wrap()
+            .selectable(false),
+    )
 }
 
 #[cfg(test)]

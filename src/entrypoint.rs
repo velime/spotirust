@@ -553,6 +553,8 @@ pub(crate) fn run() -> eframe::Result<()> {
     #[allow(unused_mut)]
     let mut app = app::App::new(&waker, dirs, settings, options);
     if guarded {
+        // The right column follows the playing song from the first session.
+        app.show_lyrics_panel = true;
         app.remember_newest_run();
         app.enable_desktop_themes();
     }

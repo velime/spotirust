@@ -8286,11 +8286,11 @@ mod tests {
             app.settings.home = serde_json::from_str(&format!(
                 r#"{{"made_for_you":{{"visible":{made_for_you}}},"recommendations":{{"visible":{recommendations}}}}}"#
             )).unwrap();
-            let size = egui::vec2(1280.0, 3200.0);
+            let size = egui::vec2(1280.0, 4200.0);
             view_frame_sized(&ctx, &mut app, vec![], view, size);
             let text = view_frame_sized(&ctx, &mut app, vec![], view, size);
             for (label, expected) in [
-                ("Made for you", made_for_you),
+                ("Made for you,", made_for_you),
                 ("Your top mixes", made_for_you),
                 ("New releases", true),
                 ("Recommended for you", recommendations),
@@ -8341,42 +8341,50 @@ mod tests {
     fn home_cards_open_item_menus() {
         for (section, title, uri, labels) in [
             (
-                crate::util::greeting(crate::i18n::Locale::English),
+                "All",
                 playlist(1).name,
                 playlist(1).uri,
                 vec!["Edit details", "Delete"],
             ),
             (
-                crate::util::greeting(crate::i18n::Locale::English),
-                playlist(0).name,
+                "All",
+                playlist(4).name,
+                playlist(4).uri,
+                vec!["Remove from Your Library"],
+            ),
+            (
+                "Made for you,",
+                "Songs picked for you".into(),
                 playlist(0).uri,
                 vec!["Remove from Your Library"],
             ),
             (
-                "Made for you".into(),
-                playlist(0).name,
-                playlist(0).uri,
-                vec!["Remove from Your Library"],
-            ),
-            (
-                "Recently played".into(),
+                "Recently played",
                 track(5).name,
                 track(5).uri,
                 vec!["Add to queue", "Add to playlist", "Go to song radio"],
             ),
             (
-                "Your top artists".into(),
+                "Your top artists",
                 artist(1).name,
                 artist(1).uri,
                 vec!["Follow"],
             ),
         ] {
             let (ctx, mut app) = accessible_app(&format!("home-card-{section}-{title}"));
+            // Keep the artists in the fixed 2200-point test viewport with
+            // the new featured release above the shelves.
+            app.home.top_mixes = Loadable::Loaded(Vec::new());
+            app.home.podcasts.clear();
+            // Mixes show their description underneath the cover. Give this
+            // one a short caption that fits unchanged at every font scale.
+            app.home.made_for_you.get_mut().unwrap()[0].description =
+                Some("Songs picked for you".into());
             check_card_menu(
                 &mut app,
                 &ctx,
                 crate::ui::home::show,
-                &section,
+                section,
                 &title,
                 &uri,
                 &labels,

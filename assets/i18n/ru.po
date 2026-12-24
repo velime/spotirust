@@ -4883,3 +4883,48 @@ msgstr "Без потерь"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Уменьшить анимацию текста"
+
+msgid "Music"
+msgstr "Музыка"
+
+msgid "Audiobooks"
+msgstr "Аудиокниги"
+
+msgid "No audiobooks yet"
+msgstr "Аудиокниг пока нет"
+
+msgid "Show all"
+msgstr "Показать все"
+
+msgid "Listen now"
+msgstr "Слушать"
+
+msgid "Made for you,"
+msgstr "Только для тебя,"
+
+msgid "Your Library"
+msgstr "Моя медиатека"
+
+msgid "My playlists"
+msgstr "Мои плейлисты"
+
+msgid "Playlists by Spotify"
+msgstr "Плейлисты Spotify"
+
+msgid "Expand library"
+msgstr "Развернуть медиатеку"
+
+msgid "Restore library width"
+msgstr "Вернуть ширину медиатеки"
+
+msgid "From the playlist “{name}”"
+msgstr "Из плейлиста «{name}»"
+
+msgid "Song lyrics"
+msgstr "Текст"
+
+msgid "Menu"
+msgstr "Меню"
+
+msgid "Browse"
+msgstr "Обзор"

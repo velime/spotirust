@@ -4,12 +4,12 @@ use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, pos2, 
 
 use crate::app::App;
 use crate::i18n::{gettext, pgettext};
-use crate::model::{Action, Loadable};
+use crate::model::{Action, Loadable, Page};
 use crate::theme::{self, Icon};
 
 use super::widgets;
 
-const LINE_SIZE: f32 = 19.0;
+const LINE_SIZE: f32 = 24.0;
 const LINE_GAP: f32 = 10.0;
 /// The gap between lines in full screen, wider than the panel's.
 const FULLSCREEN_LINE_GAP: f32 = 27.0;
@@ -124,87 +124,290 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
 
 pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let chosen = if (app.settings.lyrics_width - 435.0).abs() < 0.5 {
+        (ui.ctx().content_rect().width() * (435.0 / 1920.0))
+            .round()
+            .clamp(theme::SIDE_PANEL_MIN_WIDTH, 435.0)
+    } else {
+        app.settings.lyrics_width
+    };
     let fit = super::yielding_panel(
         ui,
         "lyrics-panel",
         theme::SIDE_PANEL_MIN_WIDTH..=640.0,
-        app.settings.lyrics_width,
+        chosen,
         ui.available_width() - super::topbar::least_width(ui.ctx()),
     );
-    let panel = egui::Panel::right("lyrics-panel")
+    let response = egui::Panel::right("lyrics-panel")
         .resizable(true)
-        .default_size(app.settings.lyrics_width)
+        .default_size(chosen)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(palette.panel)
-                .inner_margin(Margin::symmetric(12, 12)),
-        );
-    let response = panel.show(ui, |ui| {
-        let window_controls = super::window_controls_reservation(
-            ui.ctx(),
-            app.show_queue_panel,
-            app.show_lyrics_panel,
-            ui.available_width(),
-        );
-        ui.add_space(window_controls.lyrics_top);
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            theme::text(
-                ui,
-                gettext(app.locale, "Lyrics"),
-                theme::bold(18.0),
-                palette.text,
+        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
+            left: 24,
+            right: 23,
+            top: 16,
+            bottom: 8,
+        }))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let locale = app.locale;
+            let now = app.now_playing();
+            let from = app.playing_from();
+            let heading = match &from {
+                Some(from) if matches!(from.page, Some(Page::Playlist(_))) => {
+                    gettext(locale, "From the playlist “{name}”").replace("{name}", &from.name)
+                }
+                Some(from) => from.name.clone(),
+                None => gettext(locale, "Now playing").into_owned(),
+            };
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), 32.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let width = ui.available_width() - if now.is_some() { 0.0 } else { 36.0 };
+                    ui.allocate_ui_with_layout(
+                        vec2(width, 32.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            if let Some(page) = from.and_then(|from| from.page) {
+                                if theme::link(ui, heading, theme::semibold(16.0), palette.text)
+                                    .clicked()
+                                {
+                                    app.actions.push(Action::Open(page));
+                                }
+                            } else {
+                                theme::text(ui, heading, theme::semibold(16.0), palette.text);
+                            }
+                        },
+                    );
+                    if now.is_none()
+                        && theme::icon_button(
+                            ui,
+                            Icon::X,
+                            20.0,
+                            palette.text,
+                            palette.secondary,
+                            &gettext(locale, "Close"),
+                        )
+                        .clicked()
+                    {
+                        app.actions.push(Action::ToggleLyricsPanel);
+                    }
+                },
             );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(
+            if let Some(now) = now {
+                ui.add_space(16.0);
+                // Preserve space for lyrics and controls even on a short laptop display.
+                let side = ui
+                    .available_width()
+                    .min((ui.available_height() - 350.0).max(0.0));
+                if side >= 124.0 {
+                    let (row, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
+                    let art = Rect::from_center_size(row.center(), egui::Vec2::splat(side));
+                    widgets::playing_cover(
+                        ui,
+                        &palette,
+                        app.backend.art(),
+                        "now-playing-column",
+                        app.small_art(&now, side),
+                        art,
+                        8.0,
+                    );
+                    let response = ui
+                        .interact(
+                            art,
+                            ui.scope_id().with("expand-current-art"),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(gettext(locale, "Full screen lyrics"));
+                    if response.clicked() {
+                        app.actions.push(Action::SetLyricsFullscreen(true));
+                    }
+                    if let Some(item) = app.now_playing_item() {
+                        let context = app.editable_context_playlist();
+                        fastframe_ui::Menu::new().show_context(&response, |menu| {
+                            widgets::item_menu(menu, app, &item, context.as_ref(), None)
+                        });
+                    }
+                    ui.add_space(16.0);
+                }
+                let more = gettext(locale, "Full screen lyrics");
+                let font = theme::semibold(14.0);
+                let label = widgets::ellipsized(
                     ui,
-                    Icon::X,
-                    18.0,
-                    palette.secondary,
+                    &more,
+                    font,
                     palette.text,
-                    &gettext(app.locale, "Close"),
+                    ui.available_width() - 56.0,
+                    1,
+                );
+                let (button, response) =
+                    ui.allocate_exact_size(vec2(label.size().x + 56.0, 32.0), Sense::click());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &more));
+                ui.painter().rect_filled(
+                    button,
+                    16.0,
+                    if response.hovered() {
+                        palette.surface_hover
+                    } else {
+                        palette.surface
+                    },
+                );
+                let icon = Rect::from_center_size(
+                    pos2(button.left() + 24.0, button.center().y),
+                    egui::Vec2::splat(16.0),
+                );
+                theme::paint_icon(ui, Icon::Expand, icon, 16.0, palette.text);
+                ui.painter().galley(
+                    pos2(
+                        button.left() + 40.0,
+                        button.center().y - label.size().y * 0.5,
+                    ),
+                    label,
+                    palette.text,
+                );
+                theme::focus_ring(ui, &response);
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    app.actions.push(Action::SetLyricsFullscreen(true));
+                }
+                ui.add_space(18.0);
+                let (row, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+                let mut right = row.right() + 4.0;
+                if !now.is_episode {
+                    let saved = app.is_saved(&now.uri).unwrap_or(false);
+                    let (icon, label) = if saved {
+                        (
+                            Icon::CircleCheck,
+                            gettext(locale, "Remove from Liked Songs"),
+                        )
+                    } else {
+                        (Icon::CirclePlus, gettext(locale, "Save to Liked Songs"))
+                    };
+                    if theme::icon_button_in_cell(
+                        ui,
+                        ui.scope_id().with("like-current"),
+                        Rect::from_center_size(
+                            pos2(right - 16.0, row.center().y),
+                            egui::Vec2::splat(32.0),
+                        ),
+                        icon,
+                        23.0,
+                        palette.text,
+                        palette.secondary,
+                        false,
+                        &label,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::ToggleSaved(now.uri.clone()));
+                    }
+                    right -= 36.0;
+                }
+                if theme::icon_button_in_cell(
+                    ui,
+                    ui.scope_id().with("close-now-playing"),
+                    Rect::from_center_size(
+                        pos2(right - 16.0, row.center().y),
+                        egui::Vec2::splat(32.0),
+                    ),
+                    Icon::X,
+                    24.0,
+                    palette.text,
+                    palette.secondary,
+                    false,
+                    &gettext(locale, "Close"),
                 )
                 .clicked()
                 {
                     app.actions.push(Action::ToggleLyricsPanel);
                 }
-                if theme::icon_button(
-                    ui,
-                    Icon::Expand,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(app.locale, "Full screen lyrics"),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::SetLyricsFullscreen(true));
+                let mut words = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(Rect::from_min_max(
+                            row.min,
+                            pos2(right - 40.0, row.bottom()),
+                        ))
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                let title_page = now
+                    .album_id
+                    .map(Page::Album)
+                    .or_else(|| now.show_id.map(Page::Show));
+                if let Some(page) = title_page {
+                    if theme::link(&mut words, now.title, theme::bold(24.0), palette.text).clicked()
+                    {
+                        app.actions.push(Action::Open(page));
+                    }
+                } else {
+                    theme::text(&mut words, now.title, theme::bold(24.0), palette.text);
                 }
-                let loaded = matches!(&app.lyrics, Loadable::Loaded(Some(_)));
-                if loaded
-                    && !app.lyrics_following
-                    && theme::pill_button(
-                        ui,
-                        &palette,
-                        &pgettext(app.locale, "lyrics", "Follow"),
-                        false,
+                if let Some(id) = now.artists.first().and_then(|artist| artist.id.clone()) {
+                    if theme::link(
+                        &mut words,
+                        now.subtitle,
+                        theme::regular(16.0),
+                        palette.secondary,
                     )
                     .clicked()
-                {
-                    app.lyrics_following = true;
-                    app.lyrics_line_shown = None;
+                    {
+                        app.actions.push(Action::Open(Page::Artist(id)));
+                    }
+                } else {
+                    theme::text(
+                        &mut words,
+                        now.subtitle,
+                        theme::regular(16.0),
+                        palette.secondary,
+                    );
                 }
-            });
+                ui.add_space(if ui.available_height() > 270.0 {
+                    40.0
+                } else {
+                    10.0
+                });
+            }
+            Frame::new()
+                .inner_margin(Margin::symmetric(16, 0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::Sides::new().shrink_left().show(
+                        ui,
+                        |ui| {
+                            theme::text(
+                                ui,
+                                gettext(locale, "Song lyrics"),
+                                theme::semibold(16.0),
+                                palette.text,
+                            );
+                        },
+                        |ui| {
+                            if !app.lyrics_following
+                                && matches!(app.lyrics, Loadable::Loaded(Some(_)))
+                                && theme::pill_button(
+                                    ui,
+                                    &palette,
+                                    &pgettext(locale, "lyrics", "Follow"),
+                                    false,
+                                )
+                                .clicked()
+                            {
+                                app.actions.push(Action::FollowLyrics);
+                            }
+                        },
+                    );
+                    contents(app, ui);
+                });
         });
-        ui.add_space(8.0);
-        contents(app, ui);
-    });
     let current_width = response.response.rect.width();
-    if (app.settings.lyrics_width - current_width).abs() > 1.0
-        && super::panel_width_chosen(ui, "lyrics-panel", &fit)
-    {
+    if (chosen - current_width).abs() > 1.0 && super::panel_width_chosen(ui, "lyrics-panel", &fit) {
         app.settings.lyrics_width = current_width;
         app.actions.push(Action::SettingsChanged);
     }
@@ -294,10 +497,14 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
 
     let active = lyrics.active_line(now.position_ms);
     let follow = app.lyrics_following && app.lyrics_line_shown != Some(active);
-    // The line being sung is bold and in the accent colour; every other
-    // line is quiet, regular text, the same before and after it has been
-    // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
-    let quiet = palette.text.gamma_multiply(0.45);
+    // Keep the same metrics while the highlight moves between wrapped lines.
+    let quiet = if !lyrics.synced {
+        palette.secondary
+    } else if palette.window == Color32::BLACK {
+        Color32::from_rgb(106, 101, 101)
+    } else {
+        palette.dim
+    };
     let scroll = crate::autoscroll::show(
         ui,
         "lyrics-scroll",
@@ -327,11 +534,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     crate::motion::seconds(ui.ctx(), LIGHT_UP_SECONDS),
                 );
                 let color = blend(quiet, palette.accent, lit);
-                let font = if lit > 0.5 {
-                    theme::bold(LINE_SIZE)
+                let font = theme::bold(if ui.available_width() >= 310.0 {
+                    LINE_SIZE
                 } else {
-                    theme::regular(LINE_SIZE)
-                };
+                    20.0
+                });
                 // A timed line with no words is the band playing on.
                 let text = if line.text.is_empty() && lyrics.synced {
                     "\u{266a}"

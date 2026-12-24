@@ -16,7 +16,7 @@ use fastframe_ui::{MenuItem, MenuUi};
 
 use super::line::{Flow, Line};
 
-pub const CARD_WIDTH: f32 = 172.0;
+pub const CARD_WIDTH: f32 = 196.0;
 /// The cover inside a card, within its 12 point padding.
 pub const CARD_ART: f32 = CARD_WIDTH - 24.0;
 pub const CARD_GAP: f32 = 14.0;
@@ -2841,8 +2841,8 @@ pub fn card_row_height(ui: &mut Ui) -> f32 {
     const SUBTITLE_GAP: f32 = 2.0;
     const BOTTOM_PAD: f32 = 8.0;
     let image_size = CARD_ART;
-    let title_font = theme::semibold(14.0);
-    let subtitle_font = theme::regular(12.5);
+    let title_font = theme::semibold(15.0);
+    let subtitle_font = theme::regular(14.0);
     let (title_row, subtitle_row) = ui.fonts_mut(|fonts| {
         (
             fonts.row_height(&title_font),
@@ -2873,8 +2873,8 @@ pub fn card(
     const BOTTOM_PAD: f32 = 8.0;
     let image_size = CARD_ART;
     let text_width = image_size;
-    let title_font = theme::semibold(14.0);
-    let subtitle_font = theme::regular(12.5);
+    let title_font = theme::semibold(15.0);
+    let subtitle_font = theme::regular(14.0);
     // Every card reserves the title row and two subtitle rows, whatever its
     // own subtitle needs: a two-line subtitle then sits inside the hover
     // background, and a shelf that mixes one- and two-line subtitles keeps
@@ -3012,7 +3012,7 @@ pub fn linked_shelf(
     add_contents: impl FnOnce(&mut Ui),
 ) -> bool {
     ui.add_space(8.0);
-    let clicked = theme::link(ui, title, theme::bold(17.0), palette.text).clicked();
+    let clicked = theme::link(ui, title, theme::bold(23.0), palette.text).clicked();
     shelf_cards(ui, id, add_contents);
     clicked
 }
@@ -3026,7 +3026,7 @@ fn shelf_cards(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
         egui::Vec2b::new(true, false),
         |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = CARD_GAP / 2.0;
+                ui.spacing_mut().item_spacing.x = 0.0;
                 add_contents(ui);
             });
         },
@@ -3348,7 +3348,7 @@ pub fn thin_slider_at(
             || dragging_value.is_some();
         let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), 4.0));
         let track_color = if palette.dark {
-            Color32::from_white_alpha(50)
+            Color32::from_white_alpha(77)
         } else {
             Color32::from_black_alpha(40)
         };
@@ -3540,10 +3540,14 @@ pub fn search_field(
     hint: &str,
     width: f32,
 ) -> egui::Response {
-    let height = 34.0;
+    let global = id == egui::Id::unique("global-search");
+    let height = if global { 48.0 } else { 34.0 };
+    let font = theme::regular(if global { 16.0 } else { 14.0 });
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let has_focus = ui.memory(|memory| memory.has_focus(id));
-    let fill = if has_focus {
+    let fill = if global && ui.rect_contains_pointer(rect) {
+        palette.surface_active
+    } else if has_focus || global {
         palette.surface_hover
     } else {
         palette.surface
@@ -3557,14 +3561,40 @@ pub fn search_field(
             egui::StrokeKind::Inside,
         );
     }
-    let icon_rect =
-        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0));
-    Icon::Search
-        .image(palette.secondary, 16.0)
-        .paint_at(ui, icon_rect);
+    let lead = if global { 24.0 } else { 18.0 };
+    let icon_size = if global { 24.0 } else { 16.0 };
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.left() + lead, rect.center().y),
+        Vec2::splat(icon_size),
+    );
+    theme::paint_icon(
+        ui,
+        Icon::Search,
+        icon_rect,
+        icon_size,
+        if global {
+            palette.text
+        } else {
+            palette.secondary
+        },
+    );
+    if global {
+        let find = ui.interact(icon_rect.expand(6.0), id.with("focus"), Sense::click());
+        find.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, gettext(locale, "Search"))
+        });
+        if find.clicked() {
+            ui.memory_mut(|mem| mem.request_focus(id));
+        }
+    }
+    let tail = if global && width >= 240.0 { 53.0 } else { 0.0 };
+    let end = rect.right() - tail;
     let field_rect = Rect::from_min_max(
-        pos2(rect.left() + 34.0, rect.top() + 1.0),
-        pos2(rect.right() - 30.0, rect.bottom() - 1.0),
+        pos2(
+            rect.left() + if global { 46.0 } else { 34.0 },
+            rect.top() + 1.0,
+        ),
+        pos2(end - if global { 43.0 } else { 30.0 }, rect.bottom() - 1.0),
     );
     let mut child = ui.new_child(
         UiBuilder::new()
@@ -3579,7 +3609,7 @@ pub fn search_field(
             .painter()
             .layout_job(egui::text::LayoutJob::simple_singleline(
                 buffer.as_str().to_owned(),
-                theme::regular(14.0),
+                font.clone(),
                 text_color,
             ));
         crate::bidi::reorder(&mut galley);
@@ -3590,8 +3620,12 @@ pub fn search_field(
         locale,
         egui::TextEdit::singleline(text)
             .id(id)
-            .hint_text(egui::RichText::new(hint).color(palette.dim))
-            .font(theme::regular(14.0))
+            .hint_text(
+                egui::RichText::new(hint)
+                    .font(font.clone())
+                    .color(palette.secondary),
+            )
+            .font(font.clone())
             .text_color(palette.text)
             .frame(egui::Frame::NONE)
             .desired_width(field_rect.width())
@@ -3604,9 +3638,9 @@ pub fn search_field(
         // The box must fit what `theme::icon_button` allocates around the
         // glyph; a smaller child makes egui clamp its centered layout to
         // the child's top edge, dropping the glyph below the midline.
-        let clear_size = 15.0;
+        let clear_size = if global { 24.0 } else { 15.0 };
         let clear_rect = Rect::from_center_size(
-            pos2(rect.right() - 17.0, rect.center().y),
+            pos2(end - if global { 24.0 } else { 17.0 }, rect.center().y),
             Vec2::splat(clear_size + theme::ICON_BUTTON_PAD),
         );
         let mut clear = ui.new_child(

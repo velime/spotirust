@@ -42,21 +42,21 @@ impl Palette {
     pub fn dark() -> Self {
         Self {
             dark: true,
-            window: Color32::from_rgb(0x0f, 0x11, 0x14),
-            panel: Color32::from_rgb(0x15, 0x18, 0x1c),
-            surface: Color32::from_rgb(0x1d, 0x21, 0x27),
-            surface_hover: Color32::from_rgb(0x26, 0x2b, 0x33),
-            surface_active: Color32::from_rgb(0x2f, 0x35, 0x3f),
-            outline: Color32::from_rgb(0x2a, 0x30, 0x38),
-            text: Color32::from_rgb(0xf2, 0xf4, 0xf6),
-            secondary: Color32::from_rgb(0xa9, 0xb1, 0xbc),
-            dim: Color32::from_rgb(0x6e, 0x77, 0x84),
-            accent: Color32::from_rgb(0x1e, 0xd7, 0x60),
-            accent_hover: Color32::from_rgb(0x3c, 0xe8, 0x7a),
-            on_accent: Color32::from_rgb(0x0a, 0x14, 0x0e),
+            window: Color32::BLACK,
+            panel: Color32::BLACK,
+            surface: Color32::from_gray(26),
+            surface_hover: Color32::from_gray(36),
+            surface_active: Color32::from_gray(50),
+            outline: Color32::from_gray(48),
+            text: Color32::WHITE,
+            secondary: Color32::from_gray(179),
+            dim: Color32::from_gray(104),
+            accent: Color32::WHITE,
+            accent_hover: Color32::from_gray(230),
+            on_accent: Color32::BLACK,
             danger: Color32::from_rgb(0xf5, 0x71, 0x7f),
             warning: Color32::from_rgb(0xf2, 0xb8, 0x5c),
-            overlay: Color32::from_rgb(0x22, 0x27, 0x2e),
+            overlay: Color32::from_gray(36),
             shadow: Color32::from_black_alpha(140),
             tint: Color32::TRANSPARENT,
         }
@@ -260,13 +260,13 @@ pub const ROW_HEIGHT: f32 = 56.0;
 pub const COMPACT_ROW_HEIGHT: f32 = 48.0;
 /// The compact track list: one line, no cover.
 pub const THIN_ROW_HEIGHT: f32 = 36.0;
-pub const PLAYER_BAR_HEIGHT: f32 = 88.0;
+pub const PLAYER_BAR_HEIGHT: f32 = 86.0;
 /// The narrowest either right-hand panel goes. The queue and the lyrics
 /// take the same edge and swap places there, so a width that suits one
 /// has to suit the other, or the window would jump on the swap.
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 280.0;
-pub const TOP_BAR_HEIGHT: f32 = 56.0;
-pub const CUSTOM_TOP_BAR_HEIGHT: f32 = 48.0;
+pub const TOP_BAR_HEIGHT: f32 = 63.0;
+pub const CUSTOM_TOP_BAR_HEIGHT: f32 = 63.0;
 
 /// Keep the custom Windows header close to its 36-point caption controls.
 /// Linux's custom title bar keeps the ordinary height.
@@ -462,9 +462,14 @@ fn install_fonts(ctx: &egui::Context) {
         .primary(fastframe_fonts::Primary::Inter)
         .companion("noto_emoji", std::sync::Arc::new(emoji))
         .definitions();
+    #[cfg(windows)]
+    mix_fonts::install(&mut fonts);
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts);
 }
+
+#[cfg(windows)]
+mod mix_fonts;
 
 fastframe_icons::icons! {
     /// Every icon the interface draws. The shared Lucide icons come from
@@ -506,6 +511,10 @@ fastframe_icons::icons! {
         Heart => "heart",
         HeartFilled => "heart-filled",
         House => "house",
+        HomeSolid => "home-solid",
+        Bell => "notification",
+        Keyboard => "shortcuts",
+        Browse => "browse",
         Info => lucide "info",
         Laptop => "laptop",
         Library => "library",
@@ -1182,7 +1191,7 @@ pub fn link(
 }
 
 pub fn section_title(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
-    text(ui, label, bold(17.0), palette.text)
+    text(ui, label, bold(23.0), palette.text)
 }
 
 pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {

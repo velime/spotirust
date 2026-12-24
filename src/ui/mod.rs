@@ -96,6 +96,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.lyrics_fullscreen.is_some() {
         lyrics::fullscreen(app, ui);
     } else {
+        egui::Panel::top("global-navigation")
+            .exact_size(theme::top_bar_height() + theme::titlebar_inset(ctx))
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(app.palette.window))
+            .show(ui, |ui| topbar::show(app, ui));
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);
         }
@@ -346,7 +352,6 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             // colour, which shows as a pale band over a cover's tint; the
             // page casts a shadow under the header instead.
             ui.spacing_mut().scroll.fade.strength = 0.0;
-            topbar::show(app, ui);
             // One banner at a time: a song that will not play matters more
             // than a slow app, which waits its turn.
             if app.dialog.is_none() && page != Page::Settings {
@@ -369,11 +374,16 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 area,
                 egui::Vec2b::new(false, true),
                 |ui| {
+                    let gutter = if page == Page::Home {
+                        (ui.available_width() * 0.038).round().clamp(16.0, 40.0) as i8
+                    } else {
+                        widgets::PAGE_PADDING as i8
+                    };
                     Frame::new()
                         .inner_margin(Margin {
-                            left: widgets::PAGE_PADDING as i8,
-                            right: widgets::PAGE_PADDING as i8,
-                            top: 4,
+                            left: gutter,
+                            right: gutter,
+                            top: 16,
                             bottom: 48,
                         })
                         .show(ui, |ui| {
@@ -616,75 +626,6 @@ const fn titlebar_spans_window(on_macos: bool, custom_titlebar: bool) -> bool {
     on_macos || custom_titlebar
 }
 
-/// The room the top bar's own controls need beside the caption buttons: the
-/// 760-point minimum with the default 250-point sidebar leaves 510 points.
-const TOPBAR_MIN_CONTENT: f32 = 510.0;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct WindowControlsReservation {
-    pub topbar_width: f32,
-    pub topbar_top: f32,
-    pub queue_top: f32,
-    pub lyrics_top: f32,
-}
-
-/// The caption buttons on the right belong to the outermost header: the
-/// queue's or the lyrics' when either panel is open, otherwise the top bar,
-/// beside its controls or above them when the page is too narrow.
-fn controls_reservation(
-    footprint: fastframe_titlebar::Footprint,
-    queue: bool,
-    lyrics: bool,
-    topbar_width: f32,
-) -> WindowControlsReservation {
-    let mut space = WindowControlsReservation {
-        topbar_width: 0.0,
-        topbar_top: 0.0,
-        queue_top: 0.0,
-        lyrics_top: 0.0,
-    };
-    if footprint.right <= 0.0 {
-        return space;
-    }
-    if queue {
-        space.queue_top = footprint.height;
-    } else if lyrics {
-        space.lyrics_top = footprint.height;
-    } else {
-        let reserve = footprint.reserve(topbar_width, TOPBAR_MIN_CONTENT);
-        space.topbar_width = reserve.inline_width;
-        space.topbar_top = reserve.push_down;
-    }
-    space
-}
-
-/// Left-hand Linux controls sit above the sidebar's navigation rows.
-pub(super) fn linux_left_controls_inset(ctx: &egui::Context) -> f32 {
-    if !cfg!(target_os = "linux") {
-        return 0.0;
-    }
-    let footprint = fastframe_titlebar::footprint(ctx, theme::CUSTOM_TOP_BAR_HEIGHT);
-    if footprint.left > 0.0 {
-        footprint.height
-    } else {
-        0.0
-    }
-}
-
-pub(super) fn window_controls_reservation(
-    ctx: &egui::Context,
-    queue: bool,
-    lyrics: bool,
-    topbar_width: f32,
-) -> WindowControlsReservation {
-    controls_reservation(
-        fastframe_titlebar::footprint(ctx, theme::CUSTOM_TOP_BAR_HEIGHT),
-        queue,
-        lyrics,
-        topbar_width,
-    )
-}
-
 /// Draws the caption buttons over the window's top corners in the palette's
 /// colours: Windows' glyphs in the secondary text colour, GNOME's round
 /// buttons in the text colour on the hover surface.
@@ -781,60 +722,11 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
 #[cfg(test)]
 mod window_chrome_tests {
     use super::*;
-    use fastframe_titlebar::Footprint;
-
-    /// Windows' three buttons in its 48-point header.
-    const BUTTONS: Footprint = Footprint {
-        left: 0.0,
-        right: 3.0 * 36.0 + 5.0,
-        height: theme::CUSTOM_TOP_BAR_HEIGHT,
-    };
-
     #[test]
     fn the_side_panels_drag_a_window_without_a_native_title_bar() {
         assert!(titlebar_spans_window(true, false));
         assert!(titlebar_spans_window(false, true));
         assert!(!titlebar_spans_window(false, false));
-    }
-
-    #[test]
-    fn caption_space_belongs_to_the_outermost_header() {
-        let values = |footprint, queue, lyrics| {
-            let space = controls_reservation(footprint, queue, lyrics, f32::INFINITY);
-            [
-                space.topbar_width,
-                space.topbar_top,
-                space.queue_top,
-                space.lyrics_top,
-            ]
-        };
-        let [width, height] = [BUTTONS.right, BUTTONS.height];
-        assert_eq!(values(BUTTONS, false, false), [width, 0.0, 0.0, 0.0]);
-        assert_eq!(values(BUTTONS, true, false), [0.0, 0.0, height, 0.0]);
-        assert_eq!(values(BUTTONS, false, true), [0.0, 0.0, 0.0, height]);
-        assert_eq!(values(BUTTONS, true, true), [0.0, 0.0, height, 0.0]);
-        // No buttons on the right: full screen, the native frame, macOS's
-        // traffic lights, or a GNOME layout with them all on the left.
-        let none = Footprint {
-            left: 50.0,
-            ..Footprint::default()
-        };
-        for (queue, lyrics) in [(false, false), (true, false), (false, true)] {
-            assert_eq!(values(none, queue, lyrics), [0.0; 4]);
-        }
-    }
-
-    #[test]
-    fn minimum_windows_window_stacks_caption_space_above_the_topbar() {
-        let available = 760.0 - 250.0;
-        let space = controls_reservation(BUTTONS, false, false, available);
-        assert_eq!(space.topbar_width, 0.0);
-        assert_eq!(space.topbar_top, BUTTONS.height);
-
-        let inline =
-            controls_reservation(BUTTONS, false, false, TOPBAR_MIN_CONTENT + BUTTONS.right);
-        assert_eq!(inline.topbar_width, BUTTONS.right);
-        assert_eq!(inline.topbar_top, 0.0);
     }
 }
 

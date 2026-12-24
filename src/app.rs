@@ -41,6 +41,12 @@ const REMOTE_POLL_MIN: Duration = Duration::from_secs(15);
 const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
 /// With nobody able to see the window and nothing playing anywhere.
 const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(30);
+/// While this computer's playback session is up, Spotify pushes every change
+/// to it, and the regular poll only catches what a dropped push missed. Below
+/// `REMOTE_FRESH`, so another device's song stays shown between two polls.
+const REMOTE_POLL_PUSHED: Duration = Duration::from_secs(50);
+/// The same while the music plays here, where nothing shown comes from it.
+const LOCAL_POLL_PUSHED: Duration = Duration::from_secs(180);
 const REMOTE_FRESH: Duration = Duration::from_secs(60);
 /// How often the open Friend activity panel asks for news.
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
@@ -418,6 +424,8 @@ const ARTIST_METADATA_REFRESH: Duration = Duration::from_secs(10 * 60);
 struct ArtistMetadataRead {
     received_at: Instant,
     has_counts: bool,
+    /// How many people follow the artist, for a page whose own read did not say.
+    followers: Option<u64>,
 }
 
 /// MilkDrop edge to edge, what it replaced, and its controls.
@@ -584,6 +592,9 @@ pub struct App {
     pub local: LocalState,
     pub remote: Option<RemoteSnapshot>,
     remote_polled_at: Instant,
+    /// The next poll was asked for soon, so it does not wait out the long gap
+    /// kept while Spotify pushes what changes. Cleared once it goes out.
+    remote_poll_soon: bool,
     remote_poll_pending: bool,
     /// When a poll last went out early for the end of a song on another
     /// device.
@@ -1407,6 +1418,7 @@ impl App {
             local: LocalState::default(),
             remote: None,
             remote_polled_at: Instant::now() - REMOTE_POLL_UNSEEN,
+            remote_poll_soon: true,
             remote_poll_pending: false,
             remote_end_polled_at: None,
             remote_command_at: None,
@@ -7851,6 +7863,7 @@ impl App {
         self.remote_pushed_at = None;
         self.remote_poll_pending = true;
         self.remote_polled_at = Instant::now();
+        self.remote_poll_soon = false;
         self.remote_poll_seq += 1;
         self.backend.api(ApiRequest::PlaybackState {
             seq: self.remote_poll_seq,
@@ -8534,8 +8547,10 @@ impl App {
                 ArtistMetadataRead {
                     received_at: Instant::now(),
                     has_counts: songs,
+                    followers: data.followers,
                 },
             );
+            self.fill_followers(&uri);
             if let Some(upcoming) = &data.upcoming {
                 self.artist_prereleases
                     .insert(uri.clone(), upcoming.clone());
@@ -8574,6 +8589,20 @@ impl App {
         }
         if !uris.is_empty() {
             self.backend.album_types(uris);
+        }
+    }
+
+    /// The session's artist entry leaves the followers out; they come with
+    /// the popular songs' play counts, before or after it.
+    fn fill_followers(&mut self, uri: &str) {
+        let read = self.artist_metadata_reads.get(uri);
+        if let Some(total) = read.and_then(|read| read.followers)
+            && let Some(id) = crate::util::uri_id(uri)
+            && let Some(page) = self.artist_pages.get_mut(id)
+            && let Some(artist) = page.artist.get_mut()
+            && artist.followers.is_none()
+        {
+            artist.followers = Some(crate::api::models::Followers { total });
         }
     }
 
@@ -10234,6 +10263,7 @@ impl App {
                         Err(error) => Loadable::Failed(friendly_api_error(self.locale, &error)),
                     };
                 }
+                self.fill_followers(&format!("spotify:artist:{id}"));
             }
             ApiResponse::ArtistTopTracks {
                 id,
@@ -10642,8 +10672,11 @@ impl App {
 
     /// Makes the next poll due within 700 ms, whatever the interval: it
     /// counts back from the longest one, so a window hidden meanwhile does
-    /// not put a follow-up poll off.
+    /// not put a follow-up poll off. The gaps kept while changes are pushed
+    /// are longer still, but do not apply to it: counting back minutes would
+    /// go past the start of the clock on a computer just switched on.
     fn poll_remote_soon(&mut self) {
+        self.remote_poll_soon = true;
         self.remote_polled_at = Instant::now() - REMOTE_POLL_UNSEEN + Duration::from_millis(700);
     }
 
@@ -15961,13 +15994,19 @@ impl App {
 
     /// The regular gap between playback polls: never shorter than
     /// `REMOTE_POLL_MIN`, except within `REMOTE_COMMAND_WINDOW` of a command
-    /// or a switch to another device.
+    /// or a switch to another device, and much longer while Spotify pushes
+    /// what changes.
     fn regular_poll_interval(&self) -> Duration {
         let floor = if self
             .remote_command_at
             .is_some_and(|at| at.elapsed() < REMOTE_COMMAND_WINDOW)
         {
             Duration::ZERO
+        } else if self.local_ready && !self.settings.soloist_enabled && !self.remote_poll_soon {
+            match self.target() {
+                Target::Local if self.local.is_active() => LOCAL_POLL_PUSHED,
+                _ => REMOTE_POLL_PUSHED,
+            }
         } else {
             REMOTE_POLL_MIN
         };
@@ -30867,6 +30906,8 @@ mod tests {
     #[test]
     fn playback_polls_run_at_most_every_fifteen_seconds() {
         let mut app = headless_app();
+        // Nothing is pushed here for Soloist's own session.
+        app.settings.soloist_enabled = true;
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_MIN, false));
         app.budget = crate::power::Budget::Background;
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_UNSEEN, false));
@@ -30891,12 +30932,82 @@ mod tests {
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_IDLE, false));
     }
 
+    /// Spotify pushes what changes to the playback session, so the poll that
+    /// spends the quota is only a net under it.
+    #[test]
+    fn playback_polls_are_rare_while_changes_are_pushed() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        assert_eq!(
+            app.remote_poll_interval(),
+            (REMOTE_POLL_MIN, false),
+            "the first poll does not wait"
+        );
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.poll_remote_if_due();
+        assert!(app.remote_poll_pending);
+        assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_PUSHED, false));
+        const { assert!(REMOTE_POLL_PUSHED.as_secs() < REMOTE_FRESH.as_secs()) };
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        assert_eq!(app.remote_poll_interval(), (LOCAL_POLL_PUSHED, false));
+        app.remote_command_at = Some(Instant::now());
+        assert_eq!(
+            app.remote_poll_interval(),
+            (REMOTE_POLL_IDLE, false),
+            "a command is still confirmed at the usual pace"
+        );
+        app.remote_command_at = None;
+        // Soloist's session is its own, and nothing is pushed for it here.
+        app.settings.soloist_enabled = true;
+        assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_IDLE, false));
+    }
+
+    /// The followers come with another read than the artist, in either order.
+    #[test]
+    fn an_artist_gets_its_followers_whichever_answer_is_first() {
+        let artist = || crate::api::models::Artist {
+            id: "a".into(),
+            uri: "spotify:artist:a".into(),
+            name: "Artist".into(),
+            ..Default::default()
+        };
+        let overview = || crate::session_reads::PageMetadata {
+            followers: Some(1234),
+            ..Default::default()
+        };
+        for overview_first in [false, true] {
+            let mut app = headless_app();
+            app.artist_pages.insert("a".into(), Default::default());
+            for step in [overview_first, !overview_first] {
+                if step {
+                    app.receive_play_counts("spotify:artist:a".into(), 0, Ok(overview()));
+                } else {
+                    app.handle_api(ApiResponse::Artist {
+                        id: "a".into(),
+                        result: Ok(artist()),
+                    });
+                }
+            }
+            let page = app.artist_pages.get_mut("a").unwrap();
+            let shown = page.artist.get_mut().unwrap().followers.as_ref();
+            assert_eq!(shown.map(|followers| followers.total), Some(1234));
+        }
+    }
+
     /// A command or switch another device accepted keeps the usual pace for a
     /// while, so a lagging answer is checked again before the optimistic hold
     /// ends. A refused command does not.
     #[test]
     fn a_remote_command_keeps_the_usual_poll_pace_for_a_while() {
         let mut app = headless_app();
+        // Nothing is pushed here for Soloist's own session.
+        app.settings.soloist_enabled = true;
         app.auth = AuthStatus::Connected {
             username: "alice".into(),
         };
@@ -30942,6 +31053,8 @@ mod tests {
     #[test]
     fn a_remote_song_end_is_polled_early_once() {
         let mut app = headless_app();
+        // Nothing is pushed here for Soloist's own session.
+        app.settings.soloist_enabled = true;
         app.auth = AuthStatus::Connected {
             username: "alice".into(),
         };

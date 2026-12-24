@@ -3,6 +3,8 @@
 //! no per-app quota, so a playlist someone else owns opens without waiting on
 //! the shared app's rate limit.
 
+pub mod catalog;
+
 use std::collections::{BTreeSet, HashMap};
 
 use base64::Engine as _;
@@ -24,8 +26,8 @@ use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::api::ApiError;
 use crate::api::models::{
-    Album, Artist, ArtistRef, Episode, Image, Owner, Page, PlayableItem, Playlist, PlaylistItem,
-    Show, Track, TrackCount, UserRef,
+    Album, Artist, ArtistRef, Episode, ExternalIds, Image, Owner, Page, PlayableItem, Playlist,
+    PlaylistItem, Show, Track, TrackCount, UserRef,
 };
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";
@@ -113,11 +115,8 @@ fn related_artist_headers(body: &serde_json::Value) -> Result<Vec<Artist>, Failu
 
 /// Popular tracks in the playback account's market, retaining Spotify's ranking.
 pub async fn artist_top_tracks(session: &Session, id: &str) -> Result<Vec<Track>, Failure> {
-    use librespot_metadata::Metadata as _;
-    let uri = SpotifyUri::Artist {
-        id: SpotifyId::from_base62(id)?,
-    };
-    let artist = SessionArtist::get(session, &uri).await?;
+    let entry = catalog::artist_entry(session, id).await?;
+    let artist = SessionArtist::try_from(&*entry)?;
     let uris = artist_top_track_uris(&artist.top_tracks, &session.country()).ok_or_else(|| {
         Failure::Retry(anyhow::anyhow!(
             "artist metadata has no popular tracks for this market"
@@ -387,6 +386,9 @@ pub struct PageMetadata {
     /// Songs' play counts by track URI, and an artist's monthly listeners
     /// under the artist's own URI.
     pub play_counts: HashMap<String, u64>,
+    /// How many people follow the artist, which the session's own artist
+    /// entry leaves out.
+    pub followers: Option<u64>,
     pub upcoming: Option<crate::prerelease::UpcomingRelease>,
 }
 
@@ -401,6 +403,7 @@ pub async fn page_metadata(
     let login = session.login5().auth_token().await?;
     let client_token = session.spclient().client_token().await?;
     let mut counts = HashMap::new();
+    let mut followers = None;
     let mut upcoming = None;
     match crate::util::uri_kind(uri) {
         Some("album") => {
@@ -457,6 +460,9 @@ pub async fn page_metadata(
                 .pointer("/data/artistUnion/discography/topTracks")
                 .ok_or_else(|| anyhow::anyhow!("Spotify answered without the popular songs"))?;
             play_counts_from(top, &mut counts);
+            followers = body
+                .pointer("/data/artistUnion/stats/followers")
+                .and_then(pathfinder_count);
             if let Some(listeners) = monthly_listeners(&body) {
                 counts.insert(uri.to_string(), listeners);
             }
@@ -465,6 +471,7 @@ pub async fn page_metadata(
     }
     Ok(PageMetadata {
         play_counts: counts,
+        followers,
         upcoming,
     })
 }
@@ -1996,6 +2003,13 @@ fn track(track: SessionTrack) -> Track {
         track_number: Some(u32::try_from(track.number).unwrap_or_default()),
         disc_number: Some(u32::try_from(track.disc_number).unwrap_or_default()),
         popularity: Some(track.popularity.clamp(0, 100) as u8),
+        external_ids: ExternalIds {
+            isrc: track
+                .external_ids
+                .iter()
+                .find(|id| id.external_type == "isrc")
+                .and_then(|id| non_empty(&id.id)),
+        },
         ..Default::default()
     }
 }

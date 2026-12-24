@@ -160,3 +160,7 @@ your Client ID has used up the allowance Spotify gives it. Requests with it
 fail until Spotify resets it, so try again later. If you registered several,
 they share one allowance for your account, so another registration doesn't
 help.
+
+Setting up **Playback on this computer** in Settings does: Spotifast then reads
+most pages through its music connection, which has no such allowance, and turns
+to it for the rest when the allowance is gone.

@@ -102,8 +102,9 @@ pub fn contains_request(username: &str, uri: &str) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Whether each item asked about is in the collection, in the order asked.
 /// Spotify has returned both packed and unpacked protobuf bool fields.
-pub fn contains_response(bytes: &[u8]) -> anyhow::Result<bool> {
+pub fn contains_answers(bytes: &[u8]) -> anyhow::Result<Vec<bool>> {
     let mut found = Vec::new();
     let mut input = CodedInputStream::from_bytes(bytes);
     while let Some(tag) = input.read_raw_tag_or_eof()? {
@@ -113,6 +114,11 @@ pub fn contains_response(bytes: &[u8]) -> anyhow::Result<bool> {
             _ => protobuf::rt::skip_field_for_tag(tag, &mut input)?,
         }
     }
+    Ok(found)
+}
+
+pub fn contains_response(bytes: &[u8]) -> anyhow::Result<bool> {
+    let found = contains_answers(bytes)?;
     ensure!(
         found.len() == 1,
         "Spotify did not confirm this prerelease's saved state"

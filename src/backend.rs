@@ -6060,7 +6060,9 @@ async fn handle(
     // A session whose long-lived connection has dropped still answers over
     // its HTTP client, so the engine's presence is the only liveness test;
     // a read the session truly cannot make falls back to the Web API below.
-    if (api.session_serves(operation) || library_over_session(api, operation).await)
+    if (api.session_serves(operation)
+        || session_first(&request)
+        || library_over_session(api, operation).await)
         && let Some(engine) = engine
             .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
     {
@@ -6071,7 +6073,10 @@ async fn handle(
                 None
             };
             let web = api.prerelease_http_client();
-            over_session(engine, web.as_deref(), &request).await
+            match over_session(engine, web.as_deref(), &request).await {
+                Some(response) => Some(response),
+                None => catalog_over_session(engine.session(), &request).await,
+            }
         };
         if let Some(response) = response {
             log::debug!("Spotify route operation={operation:?} source=session");
@@ -6096,14 +6101,17 @@ async fn handle(
         None
     };
     let expired = std::cell::Cell::new(None);
+    let turned_away = std::cell::Cell::new(false);
     macro_rules! routed {
         ($method:ident($($argument:expr),* $(,)?)) => {{
             let result = match &selected {
                 Ok(client) => client.$method($($argument),*).await,
                 Err(error) => Err(error.clone()),
             };
-            if let Err(ApiError::SignInExpired { api_source }) = &result {
-                expired.set(Some(*api_source));
+            match &result {
+                Err(ApiError::SignInExpired { api_source }) => expired.set(Some(*api_source)),
+                Err(error) => turned_away.set(session_may_answer(error)),
+                Ok(_) => {}
             }
             result
         }};
@@ -6112,6 +6120,7 @@ async fn handle(
     // Spotify does not always flag a restricted device beforehand (a Sonos
     // another app is steering, say), and then refuses its player commands.
     let retry = command_device(&request).map(|_| request.clone());
+    let rescue = session_rescues(&request).then(|| request.clone());
     let response = match request {
         ApiRequest::Me => ApiResponse::Me(routed!(me())),
         ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
@@ -6577,8 +6586,174 @@ async fn handle(
             return (response, Vec::new());
         }
     }
+    if turned_away.get()
+        && let Some(request) = rescue
+        && let Some(engine) = engine
+            .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
+    {
+        let web = api.prerelease_http_client();
+        let answer = match over_session(engine, web.as_deref(), &request).await {
+            Some(response) => Some(response),
+            None => catalog_over_session(engine.session(), &request).await,
+        };
+        if let Some(response) = answer {
+            log::info!("Spotify route operation={operation:?} source=session after a refusal");
+            observe_playlists(api, &response);
+            return (response, Vec::new());
+        }
+    }
     observe_playlists(api, &response);
     (response, expired.get().into_iter().collect())
+}
+
+/// Reads the session answers as fully as the Web API, so the Web API and its
+/// small quota are left for what only it can do.
+fn session_first(request: &ApiRequest) -> bool {
+    match request {
+        ApiRequest::Artist { .. }
+        | ApiRequest::ArtistAlbums { .. }
+        | ApiRequest::Album { .. }
+        | ApiRequest::AlbumTracks { .. }
+        | ApiRequest::AlbumQueueTracks { .. }
+        | ApiRequest::Track { .. } => true,
+        // Which sets hold podcasts and episodes is less certain.
+        ApiRequest::Contains { uris } => uris.iter().all(|uri| {
+            matches!(
+                crate::util::uri_kind(uri),
+                Some("track" | "album" | "artist")
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// Reads the session answers with something missing, such as how far an
+/// episode was listened to or whether a song plays in this country. The Web
+/// API is asked first, and the session when it turns the request away.
+fn session_rescues(request: &ApiRequest) -> bool {
+    if let ApiRequest::Contains { uris } = request {
+        return !session_first(request)
+            && !uris.iter().any(|uri| uri.starts_with("spotify:playlist:"));
+    }
+    matches!(
+        request,
+        ApiRequest::Playlist { .. }
+            | ApiRequest::PlaylistItems { .. }
+            | ApiRequest::PlaylistSample { .. }
+            | ApiRequest::Show { .. }
+            | ApiRequest::ShowEpisodes { .. }
+            | ApiRequest::SavedTracks { .. }
+            | ApiRequest::SavedAlbums { .. }
+            | ApiRequest::SavedShows { .. }
+            | ApiRequest::FollowedArtists { .. }
+            | ApiRequest::Search { .. }
+            | ApiRequest::SearchCatalogue { .. }
+    )
+}
+
+/// Whether the Web API failed for a reason that is its own: a quota or a
+/// limit spent, or an app of this kind not being allowed the request.
+fn session_may_answer(error: &ApiError) -> bool {
+    matches!(error, ApiError::QuotaExhausted | ApiError::RateLimited)
+        || matches!(error.status(), Some(403 | 429))
+}
+
+/// Answers a catalogue page or a library read over the streaming session.
+/// `None` when it could not, which leaves the request to the Web API.
+async fn catalog_over_session(
+    session: &librespot_core::Session,
+    request: &ApiRequest,
+) -> Option<ApiResponse> {
+    use session_reads::catalog::{self, PAGE};
+    let read = async {
+        Some(match request.clone() {
+            ApiRequest::Artist { id } => ApiResponse::Artist {
+                result: settle(catalog::artist(session, &id).await)?,
+                id,
+            },
+            ApiRequest::ArtistAlbums { id, groups, offset } => ApiResponse::ArtistAlbums {
+                result: settle(catalog::artist_albums(session, &id, &groups, offset, PAGE).await)?,
+                id,
+                groups,
+                offset,
+            },
+            ApiRequest::Album { id } => ApiResponse::Album {
+                result: settle(catalog::album(session, &id).await)?,
+                id,
+            },
+            ApiRequest::AlbumTracks {
+                id,
+                offset,
+                generation,
+            } => ApiResponse::AlbumTracks {
+                result: settle(catalog::album_songs(session, &id, offset, PAGE).await)?,
+                id,
+                offset,
+                generation,
+            },
+            ApiRequest::AlbumQueueTracks {
+                id,
+                offset,
+                request,
+            } => ApiResponse::AlbumQueueTracks {
+                result: settle(catalog::album_songs(session, &id, offset, PAGE).await)?,
+                offset,
+                request,
+            },
+            ApiRequest::Track { id } => ApiResponse::Track {
+                result: settle(catalog::track(session, &id).await)?,
+                id,
+            },
+            ApiRequest::Contains { uris } => ApiResponse::Contains {
+                result: settle(catalog::contains(session, &uris).await)?,
+                uris,
+            },
+            ApiRequest::Show { id } => ApiResponse::Show {
+                result: settle(catalog::show(session, &id).await)?,
+                id,
+            },
+            ApiRequest::ShowEpisodes { id, offset } => ApiResponse::ShowEpisodes {
+                result: settle(catalog::show_episodes(session, &id, offset, PAGE).await)?,
+                id,
+                offset,
+            },
+            ApiRequest::SavedTracks { offset, generation } => ApiResponse::SavedTracks {
+                offset,
+                generation,
+                account_id: Some(session.username()),
+                result: settle(catalog::saved_tracks(session, offset, PAGE).await)?,
+            },
+            ApiRequest::SavedAlbums { offset } => ApiResponse::SavedAlbums {
+                offset,
+                result: settle(catalog::saved_albums(session, offset, PAGE).await)?,
+            },
+            ApiRequest::SavedShows { offset } => ApiResponse::SavedShows {
+                offset,
+                result: settle(catalog::saved_shows(session, offset, PAGE).await)?,
+            },
+            ApiRequest::FollowedArtists { after } => ApiResponse::FollowedArtists {
+                result: settle(catalog::followed_artists(session, after.as_deref()).await)?,
+                after,
+            },
+            ApiRequest::Search { query, serial }
+            | ApiRequest::SearchCatalogue { query, serial } => ApiResponse::Search {
+                result: settle(catalog::search_songs(session, &query).await)?.map(|songs| {
+                    crate::api::models::SearchResults {
+                        tracks: Some(Page::whole(songs)),
+                        ..Default::default()
+                    }
+                }),
+                query,
+                serial,
+            },
+            _ => return None,
+        })
+    };
+    let Ok(answer) = tokio::time::timeout(SESSION_READ_TIMEOUT, read).await else {
+        log::debug!("session read timed out; asking the Web API");
+        return None;
+    };
+    answer
 }
 
 /// The device a player command names, for those [`over_connect`] can send:
@@ -10258,6 +10433,68 @@ mod session_tests {
                 ..
             })
         ));
+    }
+
+    /// Pages the session reads in full never spend the Web API's quota, and
+    /// those it reads with something missing only stand in for a refusal.
+    #[test]
+    fn the_session_answers_first_or_only_after_a_refusal() {
+        let id = || "id".to_string();
+        for request in [
+            ApiRequest::Artist { id: id() },
+            ApiRequest::ArtistAlbums {
+                id: id(),
+                groups: "album".into(),
+                offset: 0,
+            },
+            ApiRequest::Album { id: id() },
+            ApiRequest::Track { id: id() },
+            ApiRequest::Contains {
+                uris: vec!["spotify:track:a".into()],
+            },
+        ] {
+            assert!(session_first(&request), "{request:?}");
+            assert!(!session_rescues(&request), "{request:?}");
+        }
+        for request in [
+            ApiRequest::Show { id: id() },
+            ApiRequest::Contains {
+                uris: vec!["spotify:track:a".into(), "spotify:show:b".into()],
+            },
+            ApiRequest::Playlist {
+                id: id(),
+                generation: 1,
+            },
+            ApiRequest::SavedAlbums { offset: 0 },
+            ApiRequest::SearchCatalogue {
+                query: "a".into(),
+                serial: 1,
+            },
+        ] {
+            assert!(!session_first(&request), "{request:?}");
+            assert!(session_rescues(&request), "{request:?}");
+        }
+        // Only the Web API knows about playlists, and only it writes.
+        let playlist = ApiRequest::Contains {
+            uris: vec!["spotify:track:a".into(), "spotify:playlist:b".into()],
+        };
+        let save = ApiRequest::SetSaved {
+            uris: vec!["spotify:track:a".into()],
+            saved: true,
+        };
+        for request in [playlist, save] {
+            assert!(!session_first(&request) && !session_rescues(&request));
+        }
+
+        let status = |status| ApiError::Status {
+            status,
+            message: String::new(),
+        };
+        assert!(session_may_answer(&ApiError::QuotaExhausted));
+        assert!(session_may_answer(&ApiError::RateLimited));
+        assert!(session_may_answer(&status(403)));
+        assert!(!session_may_answer(&status(404)), "gone is gone");
+        assert!(!session_may_answer(&ApiError::NotSignedIn));
     }
 
     /// The session reads the library whole, so its answer to any page of a

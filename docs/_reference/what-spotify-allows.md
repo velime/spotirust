@@ -90,6 +90,17 @@ clients. Spotifast uses its session for:
   and dates. Without local playback it refuses that removal instead of taking
   every copy.
 - **Lyrics** when Spotify has them.
+- **Artists, albums and songs.** An artist's name, picture and releases, an
+  album with its songs, and which songs, albums and artists are saved. The
+  Web API answers when the session cannot. Of an album released differently
+  by country, the edition this account's country has is shown.
+  Followers come with the monthly listeners, and genres only when Spotify
+  still sends them with the artist.
+- **Whatever the quota refuses.** Podcasts, the account's own playlists, Liked
+  Songs, saved albums and podcasts, followed artists and a search for songs
+  are asked of the Web API first, which also knows how far an episode was
+  played and which songs a country lacks. When its quota is spent, the session
+  answers instead of an error.
 - **Artist popular tracks.** The account's market-specific ranking and batched
   track details, with the Web API as fallback when the session cannot
   supply them. This uses librespot's existing metadata support.

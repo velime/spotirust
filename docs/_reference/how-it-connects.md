@@ -167,7 +167,9 @@ Each personal app has its own Development Mode quota; a shared grant shares
 its app's quota with everyone still signed in through it. Playback state is
 checked every 15
 seconds, every 20 while this computer's player is active, every 30 while the
-window cannot be seen and nothing plays, every 4 while the window is visible
+window cannot be seen and nothing plays. While the playback session is signed
+in, Spotify pushes every change to it, so the check is every 50 seconds, and
+every three minutes while the music plays here. It is every 4 while the window is visible
 for ten seconds after a command or a switch to another device, once more
 just after a song on another device should end, and as soon as this computer's
 player stops. See
@@ -406,6 +408,15 @@ Spotify's own playlists, so those the sidebar already shows stay until the
 session's list arrives. If the
 session cannot read the list, the request waits for the shared grant, or
 goes to the personal app when there is none. None of these reads use Web API quota.
+
+The same session reads artist pages, their releases, albums with their songs,
+and which of the shown items are saved, before the Web API is asked at all.
+Podcasts, the account's own playlists, Liked Songs, saved albums and podcasts,
+followed artists and searches go to the Web API first; when it answers that
+its quota or rate limit is spent, or refuses the request with a 403, the
+session is asked instead, and its answer shown. A search answered this way
+holds songs only. An artist or a podcast read over the session is kept for
+five minutes, and the account's saved items for one.
 
 Spotify can also explicitly refuse the key needed to decrypt a track. When
 that happens, Spotifast stops local playback and leaves the rest of the queue

@@ -1204,8 +1204,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let middle_click = gettext(locale, "Middle-click autoscroll");
     let custom_titlebar = gettext(locale, "Custom title bar");
     let show_custom_titlebar = cfg!(target_os = "linux") || app.windows_controls_visible();
-    let player_bar_vis = gettext(locale, "Player bar visualizer");
-    let player_bar_vis_click = gettext(locale, "Click player bar to change visualizer");
     // Follow system's own light and dark palettes. Omarchy's palette already
     // follows the desktop, so they are offered only without it.
     let show_pair = app.settings.custom_theme.is_none()
@@ -1302,29 +1300,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         )
         .when(show_custom_titlebar),
         RowText::new(
-            player_bar_vis.clone(),
-            gettext(
-                locale,
-                "Show the song moving behind the player bar's controls while it plays here.",
-            ),
-        ),
-        RowText::new(
-            player_bar_vis_click.clone(),
-            gettext(locale, "Allow clicks on empty player bar space to cycle the visualizer."),
-        ),
-        RowText::new(
             gettext(locale, "Frame rate"),
             gettext(
                 locale,
-                "How often the player bar and mini player visualizers draw. Lower rates use fewer resources. MilkDrop has its own.",
+                "How often the mini player's visualizer draws. Lower rates use fewer resources. MilkDrop has its own.",
             ),
         ),
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
     ];
-    for index in [8, 9, 10] {
-        appearance_rows[index].available &= visualizers;
-    }
+    appearance_rows[8].available &= visualizers;
     if section_matches(&needle, &appearance, &appearance_rows) {
         any_visible = true;
         section(ui, &palette, &appearance, |ui| {
@@ -1427,8 +1412,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 },
             );
             for (row, base) in [
-                (&appearance_rows[11], fastframe_theme::Base::Light),
-                (&appearance_rows[12], fastframe_theme::Base::Dark),
+                (&appearance_rows[9], fastframe_theme::Base::Light),
+                (&appearance_rows[10], fastframe_theme::Base::Dark),
             ] {
                 filtered_row(ui, &palette, &needle, &appearance, row, |ui| {
                     pair_picker(app, ui, base, &row.title);
@@ -1461,86 +1446,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                 },
             );
-            {
-                use crate::settings::PlayerBarVis;
-                let choices = [
-                    (PlayerBarVis::Off, gettext(locale, "Off")),
-                    (PlayerBarVis::Spectrum, gettext(locale, "Spectrum")),
-                    (PlayerBarVis::Waveform, gettext(locale, "Waveform")),
-                ];
-                let choice_gap = 6.0;
-                let choices_width = choices
-                    .iter()
-                    .map(|(_, label)| theme::soft_button_width(ui, label))
-                    .sum::<f32>()
-                    + choice_gap * (choices.len() - 1) as f32;
-                filtered_row_sized(
-                    ui,
-                    &palette,
-                    &needle,
-                    &appearance,
-                    &appearance_rows[8],
-                    choices_width,
-                    |ui| {
-                        let mut choose = |ui: &mut egui::Ui, mode: PlayerBarVis, label: &str| {
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                None,
-                                label,
-                                app.settings.player_bar_vis == mode,
-                            )
-                            .clicked()
-                                && app.settings.player_bar_vis != mode
-                            {
-                                app.settings.player_bar_vis = mode;
-                                changed = true;
-                            }
-                        };
-                        if ui.available_width() >= choices_width {
-                            // Laid right to left, so the last choice goes first.
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = choice_gap;
-                                for (mode, label) in choices.iter().rev() {
-                                    choose(ui, *mode, label);
-                                }
-                            });
-                        } else {
-                            ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                                ui.spacing_mut().item_spacing.y = choice_gap;
-                                for (mode, label) in &choices {
-                                    choose(ui, *mode, label);
-                                }
-                            });
-                        }
-                    },
-                );
-            }
             filtered_row(
                 ui,
                 &palette,
                 &needle,
                 &appearance,
-                &appearance_rows[9],
-                |ui| {
-                    if widgets::switch(
-                        ui,
-                        &palette,
-                        &player_bar_vis_click,
-                        &mut app.settings.player_bar_vis_click,
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &appearance,
-                &appearance_rows[10],
+                &appearance_rows[8],
                 |ui| {
                     if let Some(rate) = frame_rate_dial(
                         ui,

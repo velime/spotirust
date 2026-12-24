@@ -4928,3 +4928,6 @@ msgstr "Меню"
 
 msgid "Browse"
 msgstr "Обзор"
+
+msgid "How often the mini player's visualizer draws. Lower rates use fewer resources. MilkDrop has its own."
+msgstr "Как часто рисует визуализация мини-плеера. Низкая частота расходует меньше ресурсов. У MilkDrop своя частота."

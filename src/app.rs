@@ -731,8 +731,6 @@ pub struct App {
     /// Optimistic library writes that a stale contains response must not undo.
     saved_writes: HashMap<String, bool>,
     pub accents: HashMap<String, Color32>,
-    /// Each cover's colours, as read from the art, by the same URL.
-    art_palettes: HashMap<String, Vec<[u8; 3]>>,
     accent_pending: HashSet<String>,
     /// Covers that gave no colour, so nothing reads them again.
     accent_missing: HashSet<String>,
@@ -1022,8 +1020,6 @@ pub struct App {
     held_update: Option<HeldUpdate>,
     /// Winamp window state and active skin.
     pub winamp: crate::winamp::WinampState,
-    /// The spectrum behind the player bar, when that is chosen.
-    pub player_bar_analyser: crate::vis::WideAnalyser,
     /// The window's pixels per point when it last drew, so artwork chosen
     /// away from the drawing code fits the display it lands on.
     pub pixels_per_point: f32,
@@ -1504,7 +1500,6 @@ impl App {
             saved_recordings: HashSet::new(),
             saved_writes: HashMap::new(),
             accents: HashMap::new(),
-            art_palettes: HashMap::new(),
             accent_pending: HashSet::new(),
             accent_missing: HashSet::new(),
             accent_failed: HashMap::new(),
@@ -1656,7 +1651,6 @@ impl App {
             update_receipt: None,
             held_update: None,
             winamp: crate::winamp::WinampState::new(session.winamp_pos, tap, eq),
-            player_bar_analyser: crate::vis::WideAnalyser::default(),
             pixels_per_point: 1.0,
         };
         app.local.volume = app.settings.volume;
@@ -2822,16 +2816,6 @@ impl App {
         self.accents.get(&url).copied()
     }
 
-    /// The playing art's colours, the accent first, for the visualizer.
-    pub fn now_playing_palette(&self) -> Option<&[[u8; 3]]> {
-        if !self.settings.accent_from_art {
-            return None;
-        }
-        let now = self.now_playing()?;
-        let url = now.art_small.or(now.art_url)?;
-        self.art_palettes.get(&url).map(Vec::as_slice)
-    }
-
     pub fn tint_for(&mut self, url: Option<&str>) -> Option<Color32> {
         let url = url?;
         if let Some(color) = self.accents.get(url) {
@@ -3189,7 +3173,6 @@ impl App {
                             self.accent_failed.remove(&url);
                             if let Some(&color) = palette.first() {
                                 let tint = self.palette.tint_from_art(color);
-                                self.art_palettes.insert(url.clone(), palette);
                                 self.accents.insert(url, tint);
                             } else {
                                 self.accent_missing.insert(url);
@@ -5359,7 +5342,7 @@ impl App {
         }
     }
 
-    /// How many frames a second the player bar's and mini player's
+    /// How many frames a second the mini player's
     /// visualizers draw now, from the user's rate and the power budget;
     /// `None` draws none.
     pub fn visualiser_fps(&self) -> Option<u32> {
@@ -14819,10 +14802,6 @@ impl App {
             // The same request the window's own close button makes, so the
             // close-to-tray setting decides what follows.
             Action::CloseWindow => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Action::CyclePlayerBarVis => {
-                self.settings.player_bar_vis = self.settings.player_bar_vis.next();
-                self.settings_dirty = true;
-            }
             Action::CycleVisualiser => {
                 self.settings.vis = self.settings.vis.next();
                 self.settings_dirty = true;
@@ -26177,10 +26156,6 @@ mod tests {
         assert_eq!(
             app.tint_for(Some(url)),
             Some(app.palette.tint_from_art([200, 40, 40]))
-        );
-        assert_eq!(
-            app.art_palettes.get(url).map(Vec::as_slice),
-            Some(&[[200, 40, 40], [40, 40, 200]][..])
         );
     }
 

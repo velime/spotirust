@@ -554,7 +554,6 @@ fastframe_icons::icons! {
         SkipForward => "skip-forward",
         SkipForwardFilled => "skip-forward-filled",
         Smartphone => lucide "smartphone",
-        Sparkles => "sparkles",
         Speaker => "speaker",
         Square => "square",
         SquarePen => lucide "square-pen",

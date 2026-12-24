@@ -269,6 +269,9 @@ pub struct Settings {
     /// The folder, searched with its subfolders, that a playlist's
     /// `spotify:local:` songs play from; `None` plays none.
     pub local_files_folder: Option<String>,
+    /// Play the uncensored recording of a song when there is one. Only here:
+    /// the interface shows a dot beside the title and nothing else.
+    pub anticensor: bool,
     /// Where downloads go; the music folder's own subfolder when unset.
     pub download_folder: Option<String>,
     pub download_quality: crate::downloads::Quality,
@@ -489,6 +492,7 @@ impl Default for Settings {
             gapless: true,
             audio_device: None,
             local_files_folder: None,
+            anticensor: true,
             download_folder: None,
             download_quality: crate::downloads::Quality::default(),
             audio_buffer_ms: default_buffer_ms(),

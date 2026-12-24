@@ -4294,6 +4294,9 @@ impl Worker {
         }
         let lease = self.credentials.lease(CredentialSlot::Playback);
         let config = self.engine_config.clone();
+        if let Some(anticensor) = &config.anticensor {
+            anticensor.connect(self.http.clone(), tokio::runtime::Handle::current());
+        }
         let proxy = config.proxy.librespot_url();
         self.engine_proxy = proxy.clone();
         let notify = self.engine_notify();

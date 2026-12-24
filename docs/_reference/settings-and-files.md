@@ -26,6 +26,7 @@ Spotifast follows each platform's conventions. On Linux:
 | Play history | `~/.local/state/spotifast/history.json` | Yes |
 | Download programs (Windows) | `~/.local/state/spotifast/download-tools/` | Yes, they are fetched again |
 | Unfinished downloads | `~/.cache/spotifast/downloads/` | Always |
+| Uncensored recordings, at most 300 MB, and their list | `~/.cache/spotifast/anticensor/` | Always |
 | Audio cache | `~/.cache/spotifast/audio/` | Always |
 | Artwork cache | `~/.cache/spotifast/art/` | Always |
 | Lyrics cache | `~/.cache/spotifast/lyrics/` | Always |
@@ -388,6 +389,7 @@ main fields are:
 | `gapless` | `true` | Gapless playback |
 | `audio_device` | `null` | The output local playback uses, by the id of a device **Audio output** in the device picker lists: PipeWire's or PulseAudio's node name or an ALSA PCM on Linux, the WASAPI endpoint id on Windows, the CoreAudio UID on macOS. `null` is the system default. A device that is not there plays through the default. A name saved by 0.13.3 or earlier opens the output that still has it and is replaced by its id once music plays there; any other name plays through the default and is kept until another choice. The `audio_backend` older versions saved is ignored and no longer written |
 | `audio_cache_mb` | `1024` | On-disk audio cache budget |
+| `anticensor` | `true` | Play the uncensored recording of a song when there is one. There is no switch in the app; a change here takes effect at the next start |
 | `download_folder` | `null` | Where downloads go; unset, `Spotify Song Downloader` in the music folder |
 | `download_quality` | `mp3-320` | `mp3-320`, `mp3-256`, `mp3-192`, `mp3-128` or `m4a` |
 | `local_files_folder` | `null` | Folder, with its subfolders, that a playlist's local files play from |

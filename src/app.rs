@@ -2811,6 +2811,11 @@ impl App {
         }
     }
 
+    /// Whether `now` is heard in its uncensored recording.
+    pub fn is_uncensored(&self, now: &NowPlaying) -> bool {
+        now.local && self.local.uncensored_uri.as_deref() == Some(now.uri.as_str())
+    }
+
     /// The colour to tint the interface with, from the playing art.
     pub fn now_playing_tint(&self) -> Option<Color32> {
         if !self.settings.accent_from_art {
@@ -16364,6 +16369,9 @@ pub fn engine_config(
         audio_cache_limit: Some(settings.audio_cache_mb.max(64) * 1024 * 1024),
         proxy,
         local_files: settings.local_files_folder(),
+        anticensor: settings
+            .anticensor
+            .then(|| crate::anticensor::Service::new(dirs.anticensor_dir())),
     }
 }
 

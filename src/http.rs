@@ -50,6 +50,26 @@ impl Http {
     }
 }
 
+/// Sends `request`, again when the connection was not made: some networks
+/// drop the first ones to GitHub.
+pub async fn send_patiently(
+    request: reqwest::RequestBuilder,
+) -> reqwest::Result<reqwest::Response> {
+    const TRIES: u64 = 4;
+    let mut tries = 1;
+    while let Some(again) = request.try_clone() {
+        match again.send().await {
+            Err(error) if error.is_connect() && tries < TRIES => {
+                tokio::time::sleep(Duration::from_secs(tries)).await;
+                tries += 1;
+            }
+            answer => return answer,
+        }
+    }
+    // A streamed body cannot be repeated.
+    request.send().await
+}
+
 impl Default for Http {
     fn default() -> Self {
         Self::new(plain_client())

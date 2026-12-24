@@ -72,6 +72,14 @@ Spotifast connects only to the services below.
   your Spotify account is sent. The cover comes from Spotify's image servers.
   On Windows the programs this needs come from GitHub, once, when you ask for
   them, and a newer yt-dlp is looked for about once a week.
+- **Uncensored recordings.** While the built-in player plays, Spotifast fetches
+  the public list of
+  [AntiCensor Add-ons](https://github.com/Kochan29k/spotify-anticensor-addons)
+  from `raw.githubusercontent.com` about once a day and looks songs up in it on
+  your computer. When a song you play, or the one after it, is on the list, its
+  recording is fetched from the same host. GitHub sees your IP address and
+  which recording was asked for, and nothing about your Spotify account. Set
+  `anticensor` to `false` in `settings.json` to turn this off.
 - **Your local network.** Spotifast looks for Spotify Connect speakers over
   mDNS and talks to the ones you choose.
 

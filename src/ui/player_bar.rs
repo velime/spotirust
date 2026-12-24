@@ -212,6 +212,13 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         44.0
     };
     let text_width = (region.right() - text_left - buttons_width).max(1.0);
+    // The one sign of an uncensored recording: a dot after the title, which
+    // a long title makes room for.
+    let dot = app.is_uncensored(now).then(|| {
+        ui.painter()
+            .layout_no_wrap(" •".into(), theme::medium(14.0), palette.text)
+    });
+    let dot_width = dot.as_ref().map_or(0.0, |dot| dot.size().x);
     let displayed_text_width: f32 = {
         let title =
             ui.painter()
@@ -221,7 +228,9 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             theme::regular(12.0),
             palette.secondary,
         );
-        title.size().x.max(subtitle.size().x).min(text_width)
+        (title.size().x + dot_width)
+            .max(subtitle.size().x)
+            .min(text_width)
     };
     let info_rect = Rect::from_min_size(pos2(text_left, cy - 16.0), vec2(text_width, 37.0));
 
@@ -232,8 +241,14 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     );
     text_ui.set_clip_rect(info_rect.intersect(ui.clip_rect()));
     text_ui.spacing_mut().item_spacing.y = 2.0;
+    text_ui.set_max_width(text_width - dot_width);
     let title_response = theme::link(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
         .interact(drag_sense);
+    text_ui.set_max_width(text_width);
+    if let Some(dot) = dot {
+        let at = title_response.rect.right_top();
+        text_ui.painter().galley(at, dot, palette.text);
+    }
     if title_response.clicked() {
         if let Some(id) = &now.album_id {
             app.actions.push(Action::Open(Page::Album(id.clone())));

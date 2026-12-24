@@ -200,6 +200,11 @@ impl AppDirs {
         self.cache.join("audio")
     }
 
+    /// The list of uncensored songs and the recordings heard lately.
+    pub fn anticensor_dir(&self) -> PathBuf {
+        self.cache.join("anticensor")
+    }
+
     /// Songs on their way to the downloads folder, one folder each.
     pub fn download_work_dir(&self) -> PathBuf {
         self.cache.join("downloads")

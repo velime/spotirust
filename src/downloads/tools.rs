@@ -21,7 +21,6 @@ const REFRESH_AFTER: u64 = 7 * 24 * 60 * 60;
 /// Larger than any of the archives, and than any program inside one.
 const SIZE_LIMIT: u64 = 400 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20 * 60);
-const CONNECT_TRIES: u64 = 4;
 
 struct Tool {
     name: &'static str,
@@ -201,7 +200,11 @@ async fn fetch(
             "https://api.github.com/repos/{}/releases/latest",
             tool.repository
         ));
-        let release: Release = send(request).await?.error_for_status()?.json().await?;
+        let release: Release = crate::http::send_patiently(request)
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
         let (asset, digest) = pick(tool, &release)?;
         found.push((tool, release.tag_name, asset, digest));
     }
@@ -235,22 +238,6 @@ async fn fetch(
         received += asset.size;
     }
     Ok(())
-}
-
-/// Sends `request`, again when the connection was not made: some networks
-/// drop the first ones to GitHub.
-async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-    let mut tries = 1;
-    loop {
-        let again = request.try_clone().context("the request can be repeated")?;
-        match again.send().await {
-            Err(error) if error.is_connect() && tries < CONNECT_TRIES => {
-                tokio::time::sleep(Duration::from_secs(tries)).await;
-                tries += 1;
-            }
-            answer => return Ok(answer?),
-        }
-    }
 }
 
 /// The release's file for `tool` and the SHA-256 it must have.
@@ -295,7 +282,9 @@ async fn download(
         .map_err(anyhow::Error::msg)?
         .get(&asset.browser_download_url)
         .timeout(FETCH_TIMEOUT);
-    let mut response = send(request).await?.error_for_status()?;
+    let mut response = crate::http::send_patiently(request)
+        .await?
+        .error_for_status()?;
     ensure!(
         from_github(response.url()),
         "{} was sent on to a server that is not GitHub's",

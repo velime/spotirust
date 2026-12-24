@@ -66,6 +66,8 @@ pub struct EngineConfig {
     pub proxy: crate::settings::ProxyConfig,
     /// The folder a playlist's `spotify:local:` songs play from.
     pub local_files: Option<PathBuf>,
+    /// Finds uncensored recordings, unless that is turned off.
+    pub anticensor: Option<Arc<crate::anticensor::Service>>,
 }
 
 impl EngineConfig {
@@ -198,6 +200,8 @@ pub struct LocalState {
     pub loading_uri: Option<String>,
     /// A newly loaded track, including another play of the same URI.
     pub track_sequence: u64,
+    /// The song whose uncensored recording is heard instead of its original.
+    pub uncensored_uri: Option<String>,
     /// Another play of the same track started, and its start position has
     /// not arrived yet. The track looks unchanged, so the `Playing` or
     /// `Paused` that brings the position counts as a seek for media
@@ -740,8 +744,10 @@ impl Engine {
             ..LocalState::default()
         }));
         let audio = AudioControl::new(config.buffer_ms);
+        let swap_events = crate::anticensor::swap::Events::default();
         let (sink_builder, volume) = sink_builder(
             config,
+            Arc::clone(&swap_events),
             Arc::clone(&state),
             Arc::clone(notify),
             &mixer,
@@ -749,6 +755,9 @@ impl Engine {
             Arc::clone(&audio),
         );
         let player = Player::new(player_config, session.clone(), volume, sink_builder);
+        if config.anticensor.is_some() {
+            *lock(&swap_events) = Some(player.get_player_event_channel());
+        }
         let events = player.get_player_event_channel();
         let watch = Arc::default();
         tokio::spawn(run_events(
@@ -757,6 +766,7 @@ impl Engine {
             Arc::clone(notify),
             Arc::clone(&audio),
             Arc::clone(&watch),
+            config.anticensor.clone(),
         ));
         Ok(KeptPlayer {
             player,
@@ -1166,6 +1176,7 @@ type SinkAndVolume = (
 
 fn sink_builder(
     config: &EngineConfig,
+    swap_events: crate::anticensor::swap::Events,
     state: Arc<Mutex<LocalState>>,
     notify: Notify,
     mixer: &Arc<dyn Mixer>,
@@ -1177,6 +1188,18 @@ fn sink_builder(
     let tap = Arc::clone(&config.tap);
     let eq = Arc::clone(&config.eq);
     let notify_device = Arc::clone(&notify);
+    let anticensor = config.anticensor.clone();
+    let told = {
+        let (state, notify) = (Arc::clone(&state), Arc::clone(&notify));
+        move |uri: Option<&str>| {
+            let snapshot = {
+                let mut current = lock(&state);
+                current.uncensored_uri = uri.map(str::to_owned);
+                current.clone()
+            };
+            notify(EngineEvent::State(snapshot));
+        }
+    };
     let report: ErrorHook = Arc::new(move |message: String| {
         let snapshot = {
             let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -1201,15 +1224,25 @@ fn sink_builder(
                 RodioSink::new(device, report, volume, buffer_ms, Arc::clone(&audio))
                     .on_device(saved),
             );
-            Box::new(Tapped::new(
+            let tapped = Box::new(Tapped::new(
                 sink,
                 audio,
                 tap,
                 ceiling,
                 false,
                 eq,
-                normalisation,
-            )) as Box<dyn Sink>
+                Arc::clone(&normalisation),
+            )) as Box<dyn Sink>;
+            match anticensor {
+                Some(service) => Box::new(crate::anticensor::swap::Swapping::new(
+                    tapped,
+                    swap_events,
+                    service,
+                    normalisation,
+                    Box::new(told),
+                )),
+                None => tapped,
+            }
         }),
         Box::new(NoOpVolume),
     )
@@ -1247,6 +1280,7 @@ async fn run_events(
     notify: Notify,
     audio: Arc<AudioControl>,
     watch: Arc<Mutex<Watch>>,
+    anticensor: Option<Arc<crate::anticensor::Service>>,
 ) {
     let mut play_request_id = None;
     loop {
@@ -1296,6 +1330,20 @@ async fn run_events(
             && current != incoming
         {
             continue;
+        }
+        if let (PlayerEvent::Preloading { track_id }, Some(service)) = (&event, &anticensor) {
+            // The next song's recording is fetched ahead, so it plays from
+            // the first word. The event names the song only by its URI.
+            let session = lock(&watch).session.clone();
+            let (service, track_id) = (Arc::clone(service), track_id.clone());
+            tokio::spawn(async move {
+                if let Some(session) = session
+                    && let Ok(item) = AudioItem::get_file(&session, track_id).await
+                    && let Some(wanted) = crate::anticensor::Wanted::of(&item)
+                {
+                    service.want(wanted);
+                }
+            });
         }
         audio.handle_player_event(&event);
         let (snapshot, stalled) = {
@@ -2531,6 +2579,7 @@ mod tests {
             audio_cache_limit: None,
             proxy: crate::settings::ProxyConfig::Off,
             local_files: None,
+            anticensor: None,
         };
         let id = config.device_id();
         assert_eq!(id.len(), 40);
@@ -2912,6 +2961,7 @@ mod tests {
             notify,
             AudioControl::new(200),
             Arc::clone(&watch),
+            None,
         ));
         let send = |event| sender.send(event).unwrap();
         send(PlayerEvent::PlayRequestIdChanged { play_request_id: 1 });

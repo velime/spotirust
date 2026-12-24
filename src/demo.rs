@@ -6459,6 +6459,50 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// An uncensored recording adds a dot after the title, and nothing else
+    /// in the bar moves or appears.
+    #[test]
+    fn an_uncensored_song_has_a_dot_after_its_title_and_no_more() {
+        let (ctx, mut app) = accessible_app("uncensored-dot");
+        let view = crate::ui::player_bar::show;
+        let song = |title: &str| crate::player::LocalTrack {
+            uri: "spotify:track:2L9M3x9RTHoJ313ajYr0dg".into(),
+            title: title.into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        };
+        app.local.connected = true;
+        app.local.playback = crate::player::Playback::Playing;
+        for title in ["Short", &"A very long title ".repeat(12)] {
+            app.local.track = Some(song(title));
+            app.local.uncensored_uri = None;
+            view_frame(&ctx, &mut app, vec![], view);
+            let plain = view_frame(&ctx, &mut app, vec![], view);
+            assert!(app.now_playing().is_some_and(|now| now.local));
+            assert!(plain.iter().all(|(text, _)| !text.contains('•')));
+
+            app.local.uncensored_uri = Some(song(title).uri);
+            view_frame(&ctx, &mut app, vec![], view);
+            let mut marked = view_frame(&ctx, &mut app, vec![], view);
+            let at = marked.iter().position(|(text, _)| text == " •").unwrap();
+            let (_, dot) = marked.remove(at);
+            let of = |painted: &[(String, egui::Rect)]| {
+                let mut found = painted.iter().filter(|(text, _)| text == title);
+                found.next().expect("the title").1
+            };
+            let after = of(&marked);
+            assert!((dot.left() - after.right()).abs() < 1.0, "{dot} {after}");
+            assert_eq!(after.left_top(), of(&plain).left_top());
+            assert_eq!(marked.len(), plain.len(), "nothing else is added");
+
+            // Another song's recording says nothing about this one.
+            app.local.uncensored_uri = Some("spotify:track:other".into());
+            let painted = view_frame(&ctx, &mut app, vec![], view);
+            assert!(painted.iter().all(|(text, _)| text != " •"));
+        }
+        app.backend.shutdown();
+    }
+
     #[test]
     fn the_player_bar_opens_the_equalizer_and_escape_closes_it() {
         use egui::accesskit::Role;

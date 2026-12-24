@@ -549,6 +549,22 @@ On Windows the app fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp),
 each against the SHA-256 GitHub publishes. It looks for a newer yt-dlp once a
 week. On Linux and macOS install yt-dlp and ffmpeg yourself.
 
+## Uncensored recordings
+
+When Spotify has only a censored version of a song and the
+[AntiCensor Add-ons](https://github.com/Kochan29k/spotify-anticensor-addons)
+list has the original, the built-in player plays the original. A dot after the
+title in the player bar is the only sign. The censored version plays until the
+recording has arrived, which then takes over at the same moment. Seeking,
+pausing, the volume and the equalizer work as ever.
+
+A recording more than three seconds longer or shorter is taken for another
+version and left out, and so is a song with two that fit. When anything fails,
+Spotify's version plays on. The recordings are other people's files and can
+disappear. Soloist's sound cannot be replaced. To turn this off, set
+`anticensor` to `false` in
+[`settings.json`](/settings-and-files/) and start the app again.
+
 Spotifast follows the system when it asks for less motion: **Animation
 effects** turned off in Windows, **Reduce motion** on macOS, or GNOME's
 **Animations** turned off. Its animations then show where they end at once:

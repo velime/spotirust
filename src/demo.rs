@@ -2194,8 +2194,8 @@ mod tests {
                 let (ctx, mut app) = accessible_app("library-heading");
                 app.locale = locale;
                 app.settings.sidebar_width = width;
-                let heading = crate::i18n::gettext(locale, "Library").into_owned();
-                let search = crate::i18n::gettext(locale, "Search Your Library").into_owned();
+                let heading = crate::i18n::gettext(locale, "Your Library").into_owned();
+                let create = crate::i18n::gettext(locale, "Create a playlist").into_owned();
                 let mut last = None;
                 for _ in 0..2 {
                     let mut output = ctx.run_ui(
@@ -2225,9 +2225,9 @@ mod tests {
                 let button = tree
                     .nodes
                     .iter()
-                    .find(|(_, node)| node.label() == Some(search.as_str()))
+                    .find(|(_, node)| node.label() == Some(create.as_str()))
                     .and_then(|(_, node)| node.bounds())
-                    .expect("the Search Your Library button");
+                    .expect("the Create button");
                 if let Some(label) = label {
                     assert!(
                         f64::from(label.right()) <= button.x0,
@@ -2698,9 +2698,21 @@ mod tests {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("by-you");
         app.settings.art_expanded = false;
+        // Home has a Discover Weekly card of its own, right of the library.
+        let listed = |tree: &egui::accesskit::TreeUpdate| {
+            let edge = |label: &str| {
+                let node = tree.nodes.iter().find(|(_, n)| n.label() == Some(label));
+                node.and_then(|(_, n)| n.bounds()).unwrap().x1
+            };
+            let right = edge("Show as grid");
+            tree.nodes.iter().any(|(_, node)| {
+                node.label() == Some("Discover Weekly")
+                    && node.bounds().is_some_and(|bounds| bounds.x0 < right)
+            })
+        };
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        accessible_node(&tree, "Discover Weekly", Role::Button);
+        assert!(listed(&tree));
         let by_you = accessible_node(&tree, "By You", Role::Button);
         accessible_frame(
             &ctx,
@@ -2711,12 +2723,7 @@ mod tests {
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, "Liked Songs", Role::Button);
         accessible_node(&tree, "Late night focus", Role::Button);
-        assert!(
-            !tree
-                .nodes
-                .iter()
-                .any(|(_, node)| node.label() == Some("Discover Weekly"))
-        );
+        assert!(!listed(&tree));
         let albums = accessible_node(&tree, "Albums", Role::Button);
         accessible_frame(
             &ctx,
@@ -2746,7 +2753,7 @@ mod tests {
         );
         assert!(!app.settings.library_by_you);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        accessible_node(&tree, "Discover Weekly", Role::Button);
+        assert!(listed(&tree));
         app.backend.shutdown();
     }
 
@@ -3489,26 +3496,52 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Chooses a library shelf with the pointer, as a listener does: the
+    /// shelves are in a strip that scrolls, so its arrow comes first when the
+    /// one wanted is past the edge.
+    fn choose_shelf(ctx: &egui::Context, app: &mut App, label: &str) {
+        let view = crate::ui::sidebar::show;
+        for _ in 0..8 {
+            view_frame(ctx, app, vec![], view);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 2200.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| view(app, ui),
+            );
+            output.textures_delta.clear();
+            let tree = output.platform_output.accesskit_update.unwrap();
+            let bounds = |label: &str| {
+                let node = tree.nodes.iter().find(|(_, n)| n.label() == Some(label));
+                node.and_then(|(_, n)| n.bounds())
+            };
+            let shelf = bounds(label).expect("the shelf");
+            let arrow = bounds("Next").filter(|next| shelf.x1 > next.x0);
+            let target = arrow.unwrap_or(shelf);
+            let middle = egui::pos2(
+                ((target.x0 + target.x1) / 2.0) as f32,
+                ((target.y0 + target.y1) / 2.0) as f32,
+            );
+            let click = pointer_click(middle, egui::PointerButton::Primary);
+            view_frame(ctx, app, click, view);
+            if arrow.is_none() {
+                return;
+            }
+        }
+        panic!("{label} never came into view");
+    }
+
     /// Spotify lists audiobooks among saved shows, but librespot can't play
     /// them, so the Podcasts shelf leaves out any show marked as one.
     #[test]
     fn the_podcasts_shelf_leaves_out_audiobooks() {
         let (ctx, mut app) = accessible_app("library-podcasts-audiobooks");
         let view = crate::ui::sidebar::show;
-        view_frame(&ctx, &mut app, vec![], view);
-        let painted = view_frame(&ctx, &mut app, vec![], view);
-        let chip = painted
-            .iter()
-            .find(|(text, _)| text == "Podcasts")
-            .unwrap()
-            .1
-            .center();
-        view_frame(
-            &ctx,
-            &mut app,
-            pointer_click(chip, egui::PointerButton::Primary),
-            view,
-        );
+        choose_shelf(&ctx, &mut app, "Podcasts");
         let shows: Vec<(String, String)> = app
             .library
             .shows
@@ -3956,20 +3989,7 @@ mod tests {
             app.library.artists.complete = false;
             app.library.artists.after = Some("next".into());
             app.library.shows.next_offset = Some(50);
-            view_frame(&ctx, &mut app, vec![], view);
-            let painted = view_frame(&ctx, &mut app, vec![], view);
-            let position = painted
-                .iter()
-                .find(|(text, _)| text == label)
-                .unwrap()
-                .1
-                .center();
-            view_frame(
-                &ctx,
-                &mut app,
-                pointer_click(position, egui::PointerButton::Primary),
-                view,
-            );
+            choose_shelf(&ctx, &mut app, label);
             app.actions.clear();
             view_frame(&ctx, &mut app, vec![], view);
             assert!(

@@ -4835,3 +4835,201 @@ msgstr "ロスレス"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "歌詞の動きを減らす"
+
+#: src/ui/home.rs
+msgid "Music"
+msgstr ""
+
+#: src/ui/home.rs
+msgid "Audiobooks"
+msgstr ""
+
+#: src/ui/home.rs
+msgid "No audiobooks yet"
+msgstr ""
+
+#: src/ui/home/mixes.rs
+msgid "Show all"
+msgstr ""
+
+#: src/ui/home/spotlight.rs
+msgid "Listen now"
+msgstr ""
+
+#: src/ui/home/mixes.rs
+msgid "Made for you,"
+msgstr ""
+
+#: src/ui/topbar.rs
+msgid "Your Library"
+msgstr ""
+
+#: src/ui/sidebar/controls.rs
+msgid "My playlists"
+msgstr ""
+
+#: src/ui/sidebar/controls.rs
+msgid "Playlists by Spotify"
+msgstr ""
+
+#: src/ui/sidebar/controls.rs
+msgid "Expand library"
+msgstr ""
+
+#: src/ui/sidebar/controls.rs
+msgid "Restore library width"
+msgstr ""
+
+#: src/ui/lyrics.rs
+#, rust-format
+msgid "From the playlist “{name}”"
+msgstr ""
+
+#: src/ui/lyrics.rs
+msgid "Song lyrics"
+msgstr ""
+
+#: src/ui/topbar.rs
+msgid "Menu"
+msgstr ""
+
+#: src/ui/topbar.rs
+msgid "Browse"
+msgstr ""
+
+#: src/ui/widgets.rs
+msgid "Download"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Downloads"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Cancelled"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Waiting"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Saved"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Cancel all"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Clear finished"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Converting…"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Looking for the recording…"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "No downloads yet"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Choose Download in the menu of a song, an album or a playlist."
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Songs are saved from matching recordings on YouTube, with their names and covers from Spotify. Save only what you have the right to."
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Install yt-dlp and ffmpeg to save songs"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Saving songs needs three free programs"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "yt-dlp, deno and ffmpeg are downloaded once from their GitHub releases, about 190 MB, and checked before use."
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "Download programs"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "No connection to YouTube"
+msgstr ""
+
+#: src/ui/downloads.rs
+#, rust-format
+msgid "YouTube refused: {reason}"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "No matching recording found"
+msgstr ""
+
+#: src/ui/downloads.rs
+msgid "The disk is full"
+msgstr ""
+
+#: src/ui/downloads.rs
+#, rust-format
+msgid "The folder cannot be used: {reason}"
+msgstr ""
+
+#: src/ui/downloads.rs
+#, rust-format
+msgid "A program failed: {reason}"
+msgstr ""
+
+#: src/app.rs
+msgid "Choose a folder for downloads first"
+msgstr ""
+
+#: src/app.rs
+msgid "There is nothing here to download"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Download quality"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "YouTube's own sound is about 130 to 160 kbps, so a higher MP3 bitrate only avoids losing more. M4A keeps that sound as it is."
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Download folder"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Albums and playlists get folders of their own inside."
+msgstr ""
+
+#: src/ui/equalizer.rs
+msgid "The equalizer works with the built-in player. To use it, turn off Soloist in Settings."
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "How often the mini player's visualizer draws. Lower rates use fewer resources. MilkDrop has its own."
+msgstr ""
+
+#: src/ui/downloads.rs
+#, rust-format
+msgid "{count} song added to Downloads"
+msgid_plural "{count} songs added to Downloads"
+msgstr[0] ""
+
+#: src/ui/sidebar/controls.rs
+msgid "All"
+msgstr ""
+
+#: src/ui/winamp/milkdrop.rs
+msgid "Full screen with lyrics"
+msgstr ""

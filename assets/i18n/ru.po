@@ -5024,3 +5024,9 @@ msgid_plural "{count} songs added to Downloads"
 msgstr[0] "{count} трек добавлен в загрузки"
 msgstr[1] "{count} трека добавлено в загрузки"
 msgstr[2] "{count} треков добавлено в загрузки"
+
+msgid "All"
+msgstr "Все"
+
+msgid "Full screen with lyrics"
+msgstr "Полный экран с текстом"

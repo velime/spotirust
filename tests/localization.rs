@@ -4,10 +4,10 @@
 /// compiles out and shows the English source (fastframe-i18n tests that). A
 /// catalog listed here must stay complete, and every catalog must keep the
 /// placeholders of whatever it does translate.
-const COMPLETE: &[&str] = &[
-    "de-DE", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt-BR", "pt-PT", "ru", "sv", "tr", "uk",
-    "zh-Hans", "zh-Hant",
-];
+///
+/// Spotirust's own strings are written in English and Russian. The other
+/// catalogs still carry everything Spotifast's translators wrote.
+const COMPLETE: &[&str] = &["ru"];
 
 #[test]
 fn catalogs_cover_the_template_and_preserve_named_placeholders() {

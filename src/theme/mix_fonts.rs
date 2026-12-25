@@ -37,11 +37,45 @@ fn unpack(factory: &IDWriteFactory5, data: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// Spotify's own package, or the folder a customised Spotify unpacks it to.
+struct Faces {
+    folder: std::path::PathBuf,
+    package: Option<zip::ZipArchive<std::fs::File>>,
+}
+
+impl Faces {
+    fn new(apps: &std::path::Path) -> Self {
+        Self {
+            folder: apps.join("xpui/fonts"),
+            package: std::fs::File::open(apps.join("xpui.spa"))
+                .ok()
+                .and_then(|file| zip::ZipArchive::new(file).ok()),
+        }
+    }
+
+    fn read(&mut self, name: &str) -> Option<Vec<u8>> {
+        use std::io::Read as _;
+        if let Ok(bytes) = std::fs::read(self.folder.join(format!("{name}.woff2"))) {
+            return Some(bytes);
+        }
+        let package = self.package.as_mut()?;
+        let file = package.by_name(&format!("fonts/{name}.woff2")).ok()?;
+        let mut bytes = Vec::new();
+        // One byte past what `unpack` takes, so a larger file is refused.
+        file.take(2_000_001).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
+}
+
 pub(super) fn install(fonts: &mut FontDefinitions) {
+    // Tests measure text, and must not depend on what this machine has.
+    if cfg!(test) {
+        return;
+    }
     let Some(base) = std::env::var_os("APPDATA") else {
         return;
     };
-    let folder = std::path::PathBuf::from(base).join("Spotify/Apps/xpui/fonts");
+    let mut faces = Faces::new(&std::path::PathBuf::from(base).join("Spotify/Apps"));
     // SAFETY: requesting a shared factory requires no caller-supplied pointers.
     let Ok(factory) =
         (unsafe { DWriteCreateFactory::<IDWriteFactory5>(DWRITE_FACTORY_TYPE_SHARED) })
@@ -58,9 +92,7 @@ pub(super) fn install(fonts: &mut FontDefinitions) {
         for script in ["-Cyrl", ""] {
             let name = format!("{face}{script}-{suffix}");
             if !fonts.font_data.contains_key(&name) {
-                let Some(bytes) = std::fs::read(folder.join(format!("{name}.woff2")))
-                    .ok()
-                    .and_then(|bytes| unpack(&factory, &bytes))
+                let Some(bytes) = faces.read(&name).and_then(|bytes| unpack(&factory, &bytes))
                 else {
                     continue;
                 };
@@ -77,4 +109,33 @@ pub(super) fn install(fonts: &mut FontDefinitions) {
         }
     }
     log::info!("Blackout: {count} local Spotify Mix font faces available");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Faces;
+    use std::io::Write as _;
+
+    #[test]
+    fn faces_come_from_the_package_or_the_unpacked_folder() {
+        let apps = std::env::temp_dir().join(format!("spotifast-mix-{}", std::process::id()));
+        std::fs::create_dir_all(apps.join("xpui/fonts")).unwrap();
+        let file = std::fs::File::create(apps.join("xpui.spa")).unwrap();
+        let mut package = zip::ZipWriter::new(file);
+        for name in ["A", "B"] {
+            let options = zip::write::SimpleFileOptions::default();
+            package
+                .start_file(format!("fonts/{name}.woff2"), options)
+                .unwrap();
+            package.write_all(b"packed").unwrap();
+        }
+        package.finish().unwrap();
+        std::fs::write(apps.join("xpui/fonts/B.woff2"), b"unpacked").unwrap();
+        let mut faces = Faces::new(&apps);
+        assert_eq!(faces.read("A").unwrap(), b"packed");
+        assert_eq!(faces.read("B").unwrap(), b"unpacked");
+        assert!(faces.read("C").is_none());
+        drop(faces);
+        std::fs::remove_dir_all(apps).unwrap();
+    }
 }

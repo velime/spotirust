@@ -354,14 +354,29 @@ pub struct Actions<'a> {
     pub plays_shown_rows: bool,
 }
 
+/// Below this the filter goes under the buttons instead of beside them.
+const FILTER_MIN_WIDTH: f32 = 140.0;
+
 /// The big play button and its neighbours; returns the filter text if a
 /// filter field was shown.
 pub fn actions_row(
     app: &mut App,
     ui: &mut egui::Ui,
     actions: Actions<'_>,
-    filter: Option<&mut String>,
+    mut filter: Option<&mut String>,
 ) {
+    let (app_palette, app_locale, filter_name) = (app.palette, app.locale, actions.name);
+    let filter_field = |ui: &mut egui::Ui, filter: &mut String, room: f32| {
+        widgets::search_field(
+            ui,
+            &app_palette,
+            app_locale,
+            egui::Id::unique(("collection-filter", filter_name)),
+            filter,
+            &gettext(app_locale, "Filter"),
+            room.min(220.0),
+        );
+    };
     let palette = app.palette;
     let locale = app.locale;
     ui.horizontal(|ui| {
@@ -565,20 +580,20 @@ pub fn actions_row(
                 }
             });
         }
-        if let Some(filter) = filter {
+        // Beside the buttons while there is room, never over them.
+        let room = ui.available_width();
+        if room >= FILTER_MIN_WIDTH
+            && let Some(filter) = filter.take()
+        {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                widgets::search_field(
-                    ui,
-                    &palette,
-                    locale,
-                    egui::Id::unique(("collection-filter", actions.name)),
-                    filter,
-                    &gettext(locale, "Filter"),
-                    220.0,
-                );
+                filter_field(ui, filter, room);
             });
         }
     });
+    if let Some(filter) = filter {
+        ui.add_space(8.0);
+        filter_field(ui, filter, ui.available_width());
+    }
     ui.add_space(14.0);
 }
 
@@ -7720,6 +7735,60 @@ mod tests {
             "the menu must not stretch across the page: {}",
             refresh.width()
         );
+    }
+
+    /// The filter stands beside the buttons or under them, never over them.
+    #[test]
+    fn the_filter_never_covers_the_buttons() {
+        for width in [300.0, 390.0, 460.0, 800.0] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            theme::install(&ctx);
+            let mut app = test_app();
+            let mut filter = String::new();
+            let mut tree = None;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 520.0))),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let actions = Actions {
+                        play_uri: Some("spotify:playlist:test".into()),
+                        view: None,
+                        saved: Some(("spotify:playlist:test".into(), false)),
+                        saved_icons: (Icon::CirclePlus, Icon::CircleCheck),
+                        saved_tooltips: Default::default(),
+                        owned_playlist: None,
+                        reload: Some((Page::Playlist("test".into()), false)),
+                        name: "Test",
+                        save_radio: None,
+                        plays_shown_rows: false,
+                    };
+                    actions_row(&mut app, ui, actions, Some(&mut filter));
+                });
+                output.textures_delta.clear();
+                tree = output.platform_output.accesskit_update;
+            }
+            let nodes = tree.unwrap().nodes;
+            let bounds = |role| {
+                let of_role = nodes.iter().filter(move |(_, node)| node.role() == role);
+                of_role
+                    .filter_map(|(_, node)| node.bounds())
+                    .collect::<Vec<_>>()
+            };
+            let fields = bounds(egui::accesskit::Role::TextInput);
+            assert_eq!(fields.len(), 1, "{width}");
+            let buttons = bounds(egui::accesskit::Role::Button);
+            assert!(buttons.len() >= 3, "{width}");
+            for button in buttons {
+                let apart = button.x1 <= fields[0].x0
+                    || button.x0 >= fields[0].x1
+                    || button.y1 <= fields[0].y0
+                    || button.y0 >= fields[0].y1;
+                assert!(apart, "{width}: {button:?} {:?}", fields[0]);
+            }
+        }
     }
 
     #[test]

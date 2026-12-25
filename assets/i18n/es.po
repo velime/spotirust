@@ -638,28 +638,28 @@ msgstr "Orden original, invertido"
 
 #: src/ui/widgets.rs:2676
 msgctxt "column heading"
-msgid "TITLE"
-msgstr "TÍTULO"
+msgid "Title"
+msgstr "Título"
 
 #: src/ui/widgets.rs:2705
 msgctxt "column heading"
-msgid "ALBUM"
-msgstr "ÁLBUM"
+msgid "Album"
+msgstr "Álbum"
 
 #: src/ui/widgets.rs:2714
 msgctxt "column heading"
-msgid "ADDED BY"
-msgstr "AÑADIDA POR"
+msgid "Added by"
+msgstr "Añadida por"
 
 #: src/ui/widgets.rs:2723
 msgctxt "column heading"
-msgid "DATE ADDED"
-msgstr "FECHA DE ADICIÓN"
+msgid "Date added"
+msgstr "Fecha de adición"
 
 #: src/ui/widgets.rs:2732
 msgctxt "column heading"
-msgid "PLAYS"
-msgstr "REPRODUCCIONES"
+msgid "Plays"
+msgstr "Reproducciones"
 
 #: src/ui/widgets.rs:2753 src/ui/widgets.rs:2783
 msgid "Sort by duration"
@@ -5253,4 +5253,8 @@ msgstr ""
 #: src/ui/listening_stats.rs
 msgctxt "weekday"
 msgid "Sun"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Verified Artist"
 msgstr ""

@@ -255,7 +255,7 @@ fn heading(app: &mut App, ui: &mut Ui, view: View, title: &str, tab: Tab) {
         let mut open = theme::link(ui, title, theme::bold(23.0), palette.text).clicked();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let all = gettext(app.locale, "Show all");
-            open |= theme::link(ui, all, theme::semibold(14.0), palette.secondary).clicked();
+            open |= theme::link(ui, all, theme::semibold(14.0), palette.subtext()).clicked();
         });
         if open {
             app.actions.push(Action::SetStatsView(View { tab, ..view }));
@@ -569,7 +569,7 @@ fn item(
             middle + 10.0,
             &row.subtitle,
             theme::regular(13.0),
-            palette.secondary,
+            palette.subtext(),
         );
     }
     let number = |right: f32, text: &str, color| {

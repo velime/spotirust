@@ -638,28 +638,28 @@ msgstr "Oorspronkelijke volgorde, omgekeerd"
 
 #: src/ui/widgets.rs:2676
 msgctxt "column heading"
-msgid "TITLE"
-msgstr "TITEL"
+msgid "Title"
+msgstr "Titel"
 
 #: src/ui/widgets.rs:2705
 msgctxt "column heading"
-msgid "ALBUM"
-msgstr "ALBUM"
+msgid "Album"
+msgstr "Album"
 
 #: src/ui/widgets.rs:2714
 msgctxt "column heading"
-msgid "ADDED BY"
-msgstr "TOEGEVOEGD DOOR"
+msgid "Added by"
+msgstr "Toegevoegd door"
 
 #: src/ui/widgets.rs:2723
 msgctxt "column heading"
-msgid "DATE ADDED"
-msgstr "DATUM TOEGEVOEGD"
+msgid "Date added"
+msgstr "Datum toegevoegd"
 
 #: src/ui/widgets.rs:2732
 msgctxt "column heading"
-msgid "PLAYS"
-msgstr "KEER AFGESPEELD"
+msgid "Plays"
+msgstr "Keer afgespeeld"
 
 #: src/ui/widgets.rs:2753 src/ui/widgets.rs:2783
 msgid "Sort by duration"
@@ -5248,4 +5248,8 @@ msgstr ""
 #: src/ui/listening_stats.rs
 msgctxt "weekday"
 msgid "Sun"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Verified Artist"
 msgstr ""

@@ -642,28 +642,28 @@ msgstr "Зворотний початковий порядок"
 
 #: src/ui/widgets.rs:2676
 msgctxt "column heading"
-msgid "TITLE"
-msgstr "НАЗВА"
+msgid "Title"
+msgstr "Назва"
 
 #: src/ui/widgets.rs:2705
 msgctxt "column heading"
-msgid "ALBUM"
-msgstr "АЛЬБОМ"
+msgid "Album"
+msgstr "Альбом"
 
 #: src/ui/widgets.rs:2714
 msgctxt "column heading"
-msgid "ADDED BY"
-msgstr "ХТО ДОДАВ"
+msgid "Added by"
+msgstr "Хто додав"
 
 #: src/ui/widgets.rs:2723
 msgctxt "column heading"
-msgid "DATE ADDED"
-msgstr "ДАТА ДОДАВАННЯ"
+msgid "Date added"
+msgstr "Дата додавання"
 
 #: src/ui/widgets.rs:2732
 msgctxt "column heading"
-msgid "PLAYS"
-msgstr "ПРОСЛУХОВУВАННЯ"
+msgid "Plays"
+msgstr "Прослуховування"
 
 #: src/ui/widgets.rs:2753 src/ui/widgets.rs:2783
 msgid "Sort by duration"
@@ -5271,4 +5271,8 @@ msgstr ""
 #: src/ui/listening_stats.rs
 msgctxt "weekday"
 msgid "Sun"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Verified Artist"
 msgstr ""

@@ -445,6 +445,9 @@ struct ArtistMetadataRead {
     has_counts: bool,
     /// How many people follow the artist, for a page whose own read did not say.
     followers: Option<u64>,
+    /// The artist's wide picture.
+    header: Option<String>,
+    verified: bool,
 }
 
 /// MilkDrop edge to edge, what it replaced, and its controls.
@@ -8690,6 +8693,8 @@ impl App {
                     received_at: Instant::now(),
                     has_counts: songs,
                     followers: data.followers,
+                    header: data.header.clone(),
+                    verified: data.verified,
                 },
             );
             self.fill_followers(&uri);
@@ -8736,6 +8741,16 @@ impl App {
 
     /// The session's artist entry leaves the followers out; they come with
     /// the popular songs' play counts, before or after it.
+    /// The wide picture at the top of an artist's page, once it is known.
+    pub fn artist_header(&self, uri: &str) -> Option<&str> {
+        self.artist_metadata_reads.get(uri)?.header.as_deref()
+    }
+
+    pub fn artist_verified(&self, uri: &str) -> bool {
+        let read = self.artist_metadata_reads.get(uri);
+        read.is_some_and(|read| read.verified)
+    }
+
     fn fill_followers(&mut self, uri: &str) {
         let read = self.artist_metadata_reads.get(uri);
         if let Some(total) = read.and_then(|read| read.followers)

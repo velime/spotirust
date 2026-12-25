@@ -39,6 +39,21 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// The black theme, whose pages take no colour from their artwork.
+    pub fn blackout(&self) -> bool {
+        self.dark && self.window == Color32::BLACK
+    }
+
+    /// The second line of cards and rows, and the headings of song lists.
+    /// The black theme has them almost white, unlike its captions and icons.
+    pub fn subtext(&self) -> Color32 {
+        if self.blackout() {
+            Color32::from_gray(241)
+        } else {
+            self.secondary
+        }
+    }
+
     pub fn dark() -> Self {
         Self {
             dark: true,
@@ -439,7 +454,8 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         dormant_background_opacity: 0.0,
         dormant_handle_opacity: 0.0,
         active_background_opacity: 0.0,
-        active_handle_opacity: 0.55,
+        // The black theme shows no scroll bar until the pointer is on it.
+        active_handle_opacity: if palette.blackout() { 0.0 } else { 0.55 },
         interact_handle_opacity: 0.85,
         foreground_color: true,
         ..egui::style::ScrollStyle::floating()
@@ -481,6 +497,7 @@ fastframe_icons::icons! {
         ArrowRight => "arrow-right",
         AudioLines => "audio-lines",
         BadgeCheck => "badge-check",
+        BadgeFilled => "badge-filled",
         Bookmark => "bookmark",
         BookmarkFilled => "bookmark-filled",
         Car => "car",
@@ -492,6 +509,7 @@ fastframe_icons::icons! {
         ChevronRight => lucide "chevron-right",
         ChevronUp => lucide "chevron-up",
         CircleAlert => lucide "circle-alert",
+        CircleArrowDown => "circle-arrow-down",
         CircleCheck => lucide "circle-check",
         CirclePlay => "circle-play",
         CirclePlus => "circle-plus",
@@ -866,7 +884,9 @@ fn paint_circle_button(
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
-        let grow = if hovered { 1.05 } else { 1.0 };
+        let seconds = crate::motion::seconds(ui.ctx(), 0.1);
+        let id = response.id.with("grow");
+        let grow = 1.0 + 0.05 * ui.ctx().animate_bool_with_time(id, hovered, seconds);
         let radius = diameter / 2.0 * grow;
         let fill = if hovered { fill_hover } else { fill };
         ui.painter().circle_filled(rect.center(), radius, fill);

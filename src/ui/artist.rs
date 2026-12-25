@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
+use egui::{Color32, Rect, Sense, pos2, vec2};
+
 use crate::api::models::{Artist, PlayableItem, pick_image};
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
-use crate::model::{Action, DiscographyFilter, Loadable, Page, RowContext};
+use crate::model::{Action, Dialog, DiscographyFilter, Loadable, Page, RowContext};
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::collection::{Hero, HeroArt, hero, hero_images};
+use super::collection::{Hero, HeroArt, hero, hero_images, hero_title};
 use super::widgets::{self, TrackRow};
 
 /// Draws the artist page and keeps discography loading placeholders in place.
@@ -442,9 +444,118 @@ fn upcoming_release(
     }
 }
 
+/// How much of the window's height the artist's picture takes, as in the
+/// Blackout theme.
+const PICTURE_HEIGHT: f32 = 0.82;
+/// The blue of Spotify's badge.
+const BADGE: Color32 = Color32::from_rgb(0x4c, 0xb3, 0xff);
+
+/// The artist's picture from edge to edge, with the name on it. The portrait
+/// stands in until the wide picture arrives, or when there is none.
+fn picture_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, byline: &str) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let art = app.backend.art().clone();
+    let portrait = pick_image(&artist.images, u32::MAX);
+    let header = app.artist_header(&artist.uri);
+    let view = ui.clip_rect();
+    // Over the page's margins, up to the bar above it.
+    let top = ui.cursor().top() - 16.0;
+    let height = (view.height() * PICTURE_HEIGHT)
+        .min(view.width() * 0.75)
+        .clamp(280.0, 900.0);
+    let picture = Rect::from_min_max(pos2(view.left(), top), pos2(view.right(), top + height));
+    let left = ui.cursor().left();
+    let width = ui.available_width();
+    ui.allocate_exact_size(vec2(width, height - 16.0), Sense::hover());
+    let id = ui.make_persistent_id(("artist-picture", &artist.uri));
+    if let Some(url) = header.or(portrait) {
+        let response = ui.interact(picture, id, Sense::click());
+        let label = gettext(locale, "Enlarge cover");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
+        if response.clicked() {
+            app.actions.push(Action::ShowDialog(Dialog::CoverArt {
+                url: portrait.unwrap_or(url).to_string(),
+                shown: portrait.map(str::to_string),
+                title: artist.name.clone(),
+            }));
+        }
+    }
+    let card = pick_image(&artist.images, app.art_px(widgets::CARD_ART));
+    let sources = widgets::CoverSources {
+        requested: app.artist_header(&artist.uri).or(portrait),
+        previous: portrait.or(card),
+        thumbnail: card,
+        ..Default::default()
+    };
+    let square = egui::CornerRadius::ZERO;
+    ui.painter()
+        .rect_filled(picture, square, palette.surface_hover);
+    widgets::paint_cover_with_thumbnail(
+        ui,
+        &palette,
+        sources,
+        picture,
+        0.0,
+        Icon::User,
+        Some(&art),
+    );
+    let shade = Rect::from_min_max(pos2(picture.left(), picture.center().y), picture.max);
+    let dark = Color32::from_black_alpha(170);
+    widgets::paint_vertical_gradient(ui, shade, Color32::TRANSPARENT, dark);
+    // It sinks into the page as it scrolls away.
+    let gone = ((view.top() - top) / height).clamp(0.0, 1.0);
+    if gone > 0.0 {
+        ui.painter()
+            .rect_filled(picture, square, palette.window.gamma_multiply(gone));
+    }
+
+    let white = Color32::WHITE;
+    let line =
+        |ui: &egui::Ui, text: &str, font| widgets::ellipsized(ui, text, font, white, width, 1);
+    let mut bottom = picture.bottom() - 24.0;
+    if !byline.is_empty() {
+        let galley = line(ui, byline, theme::medium(16.0));
+        bottom -= galley.size().y;
+        ui.painter().galley(pos2(left, bottom), galley, white);
+        bottom -= 10.0;
+    }
+    let largest = if width > 640.0 { 96.0 } else { 64.0 };
+    let name = hero_title(ui, &artist.name, white, width, largest);
+    bottom -= name.size().y;
+    let place = Rect::from_min_size(pos2(left, bottom), name.size());
+    ui.painter().galley(place.min, name, white);
+    ui.interact(place, id.with("name"), Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, &artist.name));
+    let kind = if app.artist_verified(&artist.uri) {
+        gettext(locale, "Verified Artist")
+    } else {
+        gettext(locale, "Artist")
+    };
+    let galley = line(ui, &kind, theme::medium(14.0));
+    bottom -= galley.size().y + 4.0;
+    let mut at = pos2(left, bottom);
+    if app.artist_verified(&artist.uri) {
+        let badge = Rect::from_center_size(
+            pos2(left + 12.0, bottom + galley.size().y / 2.0),
+            egui::Vec2::splat(24.0),
+        );
+        theme::paint_icon(ui, Icon::BadgeFilled, badge, 24.0, BADGE);
+        theme::paint_icon(ui, Icon::Check, badge, 13.0, white);
+        at.x = badge.right() + 8.0;
+    }
+    ui.painter().galley(at, galley, white);
+    ui.add_space(20.0);
+}
+
 fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Option<&Artist>) {
     let locale = app.locale;
     let byline = artist_byline(locale, artist, app.play_counts.get(&artist.uri).copied());
+    if !artist.images.is_empty() || app.artist_header(&artist.uri).is_some() {
+        let words: Vec<&str> = byline.iter().map(|(text, _)| text.as_str()).collect();
+        picture_hero(app, ui, artist, &words.join(" • "));
+        return;
+    }
     let images = hero_images(
         &artist.images,
         preview.map(|artist| artist.images.as_slice()),
@@ -548,6 +659,18 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
                 offset_uri: None,
                 offset_index: None,
             });
+        }
+        if theme::icon_button(
+            ui,
+            Icon::Shuffle,
+            26.0,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Shuffle"),
+        )
+        .clicked()
+        {
+            app.actions.push(Action::ShufflePlay(artist.uri.clone()));
         }
         if theme::pill_button(
             ui,

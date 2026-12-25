@@ -390,6 +390,10 @@ pub struct PageMetadata {
     /// entry leaves out.
     pub followers: Option<u64>,
     pub upcoming: Option<crate::prerelease::UpcomingRelease>,
+    /// An artist's wide picture, which only this query has.
+    pub header: Option<String>,
+    /// Spotify vouches that the artist is who they say.
+    pub verified: bool,
 }
 
 /// Read song play counts and, for artists, monthly listeners and the
@@ -405,6 +409,8 @@ pub async fn page_metadata(
     let mut counts = HashMap::new();
     let mut followers = None;
     let mut upcoming = None;
+    let mut header = None;
+    let mut verified = false;
     match crate::util::uri_kind(uri) {
         Some("album") => {
             let mut offset = 0;
@@ -452,10 +458,12 @@ pub async fn page_metadata(
                 ),
                 "Spotify could not return this artist overview"
             );
-            upcoming = upcoming_release(
-                body.pointer("/data/artistUnion")
-                    .ok_or_else(|| anyhow::anyhow!("missing artist overview"))?,
-            );
+            let artist = body
+                .pointer("/data/artistUnion")
+                .ok_or_else(|| anyhow::anyhow!("missing artist overview"))?;
+            upcoming = upcoming_release(artist);
+            header = header_picture(artist);
+            verified = is_verified(artist);
             let top = body
                 .pointer("/data/artistUnion/discography/topTracks")
                 .ok_or_else(|| anyhow::anyhow!("Spotify answered without the popular songs"))?;
@@ -473,6 +481,8 @@ pub async fn page_metadata(
         play_counts: counts,
         followers,
         upcoming,
+        header,
+        verified,
     })
 }
 
@@ -483,6 +493,31 @@ fn upcoming_release(artist: &serde_json::Value) -> Option<crate::prerelease::Upc
         log::warn!("leaving out an unreadable upcoming release: {error}");
         None
     })
+}
+
+/// The widest of an artist's header pictures. Spotify has moved them once,
+/// so both places are looked in.
+fn header_picture(artist: &serde_json::Value) -> Option<String> {
+    let sources = artist
+        .pointer("/visuals/headerImage/sources")
+        .or_else(|| artist.pointer("/headerImage/data/sources"))?
+        .as_array()?;
+    let width = |source: &serde_json::Value| {
+        let width = source.get("width").or_else(|| source.get("maxWidth"));
+        width.and_then(serde_json::Value::as_u64)
+    };
+    let widest = sources.iter().max_by_key(|source| width(source))?;
+    let url = widest.get("url")?.as_str()?;
+    url.starts_with("https://").then(|| url.to_owned())
+}
+
+fn is_verified(artist: &serde_json::Value) -> bool {
+    [
+        "/profile/verified",
+        "/onPlatformReputationTrait/verification/isVerified",
+    ]
+    .iter()
+    .any(|path| artist.pointer(path) == Some(&serde_json::Value::Bool(true)))
 }
 
 /// Adds the counts of a Pathfinder list of `{track: {uri, playcount}}`
@@ -2195,6 +2230,40 @@ mod tests {
     use librespot_metadata::Metadata as _;
 
     use super::*;
+
+    #[test]
+    fn an_artist_brings_the_widest_header_and_the_badge() {
+        let old = serde_json::json!({
+            "profile": {"verified": true},
+            "visuals": {"headerImage": {"sources": [
+                {"url": "https://i.example/small", "width": 640, "height": 274},
+                {"url": "https://i.example/wide", "width": 2660, "height": 1140},
+            ]}},
+        });
+        assert_eq!(
+            header_picture(&old).as_deref(),
+            Some("https://i.example/wide")
+        );
+        assert!(is_verified(&old));
+        let new = serde_json::json!({
+            "onPlatformReputationTrait": {"verification": {"isVerified": true}},
+            "visuals": {"headerImage": null},
+            "headerImage": {"data": {"sources": [
+                {"url": "https://i.example/new", "maxWidth": 1920, "maxHeight": 820},
+            ]}},
+        });
+        assert_eq!(
+            header_picture(&new).as_deref(),
+            Some("https://i.example/new")
+        );
+        assert!(is_verified(&new));
+        let none = serde_json::json!({
+            "profile": {"verified": false},
+            "visuals": {"headerImage": {"sources": []}},
+        });
+        assert_eq!(header_picture(&none), None);
+        assert!(!is_verified(&none));
+    }
 
     #[test]
     fn related_artist_cards_keep_order_identity_and_images() {

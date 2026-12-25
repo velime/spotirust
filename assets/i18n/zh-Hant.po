@@ -631,27 +631,27 @@ msgstr "原始順序，反向"
 
 #: src/ui/widgets.rs:2676
 msgctxt "column heading"
-msgid "TITLE"
+msgid "Title"
 msgstr "標題"
 
 #: src/ui/widgets.rs:2705
 msgctxt "column heading"
-msgid "ALBUM"
+msgid "Album"
 msgstr "專輯"
 
 #: src/ui/widgets.rs:2714
 msgctxt "column heading"
-msgid "ADDED BY"
+msgid "Added by"
 msgstr "新增者"
 
 #: src/ui/widgets.rs:2723
 msgctxt "column heading"
-msgid "DATE ADDED"
+msgid "Date added"
 msgstr "新增日期"
 
 #: src/ui/widgets.rs:2732
 msgctxt "column heading"
-msgid "PLAYS"
+msgid "Plays"
 msgstr "播放次數"
 
 #: src/ui/widgets.rs:2753 src/ui/widgets.rs:2783
@@ -5039,4 +5039,8 @@ msgstr ""
 #: src/ui/listening_stats.rs
 msgctxt "weekday"
 msgid "Sun"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Verified Artist"
 msgstr ""

@@ -1564,6 +1564,25 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.open(Page::Downloads);
                 sample_downloads(app);
             }
+            // What an artist's overview adds: the wide picture, the badge and
+            // the listeners.
+            "artist-overview" => {
+                let uri = "spotify:artist:art0".to_string();
+                let listeners = (uri.clone(), 27_166_424);
+                let overview = crate::session_reads::PageMetadata {
+                    play_counts: [listeners].into(),
+                    header: Some("https://picsum.photos/seed/spotifast-wide/1600/686".into()),
+                    verified: true,
+                    ..Default::default()
+                };
+                let offline = std::mem::take(&mut app.offline);
+                app.handle_backend_events(vec![crate::backend::Event::PlayCounts {
+                    uri,
+                    generation: 0,
+                    result: Ok(overview),
+                }]);
+                app.offline = offline;
+            }
             "stats" | "stats-songs" | "stats-artists" | "stats-albums" | "stats-genres"
             | "stats-history" | "stats-empty" => {
                 use crate::stats::report::Tab;
@@ -6554,6 +6573,36 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Until Spotify's overview arrives the portrait stands in; then the wide
+    /// picture, the badge and the listeners take the top of the page.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn an_artists_page_opens_with_the_wide_picture_and_the_badge() {
+        let (ctx, mut app) = accessible_app("artist-picture");
+        app.open(Page::Artist("art0".into()));
+        fn view(app: &mut App, ui: &mut egui::Ui) {
+            crate::ui::artist::show(app, ui, "art0");
+        }
+        let size = egui::vec2(1100.0, 750.0);
+        let text = view_frame_sized(&ctx, &mut app, vec![], view, size);
+        let says = |text: &[(String, egui::Rect)], words: &str| {
+            text.iter().any(|(text, _)| text.contains(words))
+        };
+        assert!(says(&text, "Artist") && !says(&text, "Verified Artist"));
+        let name = sidebar_text(&text, "Bonobo");
+        assert!(name.height() > 90.0, "the name is large: {name:?}");
+        let below = |text: &[(String, egui::Rect)]| sidebar_text(text, "Popular").top();
+        assert!(below(&text) > size.y * 0.8, "the picture fills the page");
+        let before = below(&text);
+
+        apply_flags(&mut app, Some("artist:art0"), Some("artist-overview"));
+        let text = view_frame_sized(&ctx, &mut app, vec![], view, size);
+        assert!(says(&text, "Verified Artist"));
+        assert!(says(&text, "27,166,424 monthly listeners"));
+        assert_eq!(below(&text), before, "nothing moves when it arrives");
+        app.backend.shutdown();
+    }
+
     #[test]
     fn the_statistics_page_ranks_the_songs_heard_and_opens_its_parts() {
         use crate::stats::report::{Order, Period, Tab, View};
@@ -7345,7 +7394,7 @@ mod tests {
         // #given the dated demo playlist
         let (painted, _) = render("dated-mix", None);
         assert!(
-            left_of(&painted, "DATE ADDED").is_some(),
+            left_of(&painted, "Date added").is_some(),
             "a dated playlist has the column"
         );
 
@@ -7353,8 +7402,8 @@ mod tests {
         let (painted, first_album) = render("undated-mix", Some("undated-mix"));
 
         // #then there is no column, and the album names line up with their heading
-        assert_eq!(left_of(&painted, "DATE ADDED"), None);
-        let heading = left_of(&painted, "ALBUM").expect("the album heading");
+        assert_eq!(left_of(&painted, "Date added"), None);
+        let heading = left_of(&painted, "Album").expect("the album heading");
         let album = left_of(&painted, &first_album).expect("the first song's album");
         assert!(
             (heading - album).abs() < 1.0,
@@ -8360,6 +8409,10 @@ mod tests {
         uri: &str,
         labels: &[&str],
     ) {
+        // Tall enough for an artist's page, whose picture takes much of it.
+        let view_frame = |ctx: &egui::Context, app: &mut App, events, view| {
+            view_frame_sized(ctx, app, events, view, egui::vec2(1280.0, 3200.0))
+        };
         view_frame(ctx, app, vec![], view);
         let text = view_frame(ctx, app, vec![], view);
         let below = text

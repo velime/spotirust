@@ -643,28 +643,28 @@ msgstr "Исходный порядок, обратный"
 
 #: src/ui/widgets.rs:2676
 msgctxt "column heading"
-msgid "TITLE"
-msgstr "НАЗВАНИЕ"
+msgid "Title"
+msgstr "Название"
 
 #: src/ui/widgets.rs:2705
 msgctxt "column heading"
-msgid "ALBUM"
-msgstr "АЛЬБОМ"
+msgid "Album"
+msgstr "Альбом"
 
 #: src/ui/widgets.rs:2714
 msgctxt "column heading"
-msgid "ADDED BY"
-msgstr "КТО ДОБАВИЛ"
+msgid "Added by"
+msgstr "Кто добавил"
 
 #: src/ui/widgets.rs:2723
 msgctxt "column heading"
-msgid "DATE ADDED"
-msgstr "ДАТА ДОБАВЛЕНИЯ"
+msgid "Date added"
+msgstr "Добавлено"
 
 #: src/ui/widgets.rs:2732
 msgctxt "column heading"
-msgid "PLAYS"
-msgstr "ПРОСЛУШИВАНИЯ"
+msgid "Plays"
+msgstr "Прослушивания"
 
 #: src/ui/widgets.rs:2753 src/ui/widgets.rs:2783
 msgid "Sort by duration"
@@ -5172,3 +5172,6 @@ msgstr "Сб"
 msgctxt "weekday"
 msgid "Sun"
 msgstr "Вс"
+
+msgid "Verified Artist"
+msgstr "Подтверждённый исполнитель"

@@ -639,27 +639,27 @@ msgstr ""
 
 #: src/ui/widgets.rs:2676
 msgctxt "column heading"
-msgid "TITLE"
+msgid "Title"
 msgstr ""
 
 #: src/ui/widgets.rs:2705
 msgctxt "column heading"
-msgid "ALBUM"
+msgid "Album"
 msgstr ""
 
 #: src/ui/widgets.rs:2714
 msgctxt "column heading"
-msgid "ADDED BY"
+msgid "Added by"
 msgstr ""
 
 #: src/ui/widgets.rs:2723
 msgctxt "column heading"
-msgid "DATE ADDED"
+msgid "Date added"
 msgstr ""
 
 #: src/ui/widgets.rs:2732
 msgctxt "column heading"
-msgid "PLAYS"
+msgid "Plays"
 msgstr ""
 
 #: src/ui/widgets.rs:2753 src/ui/widgets.rs:2783
@@ -4545,4 +4545,8 @@ msgstr ""
 #: src/ui/listening_stats.rs
 msgctxt "weekday"
 msgid "Sun"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Verified Artist"
 msgstr ""

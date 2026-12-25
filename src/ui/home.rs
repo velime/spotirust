@@ -347,11 +347,8 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui, feed: Feed) {
                 theme::focus_ring(ui, &response);
                 if ui.is_rect_visible(rect) {
                     let hovered = ui.rect_contains_pointer(rect);
-                    let fill = if hovered {
-                        palette.surface_hover
-                    } else {
-                        palette.surface
-                    };
+                    let lit = widgets::hover_fade(ui, response.id, hovered);
+                    let fill = palette.surface.lerp_to_gamma(palette.surface_hover, lit);
                     ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
                     let cover = Rect::from_min_size(rect.min, Vec2::splat(TILE_HEIGHT));
                     if *liked {

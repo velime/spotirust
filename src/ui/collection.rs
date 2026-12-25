@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use egui::{Align, Layout, Rect, Sense, Vec2, pos2, vec2};
+use egui::{Align, Color32, Layout, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::api::models::{Album, Image, PlayableItem, Playlist, pick_image};
 use crate::app::App;
@@ -163,24 +163,20 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
             let width = ui.available_width();
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 6.0;
-            ui.add_space(cover_size * 0.08);
-            theme::text(ui, hero.kind.as_ref(), theme::medium(12.5), palette.text);
-            let mut size = if cover_size > 200.0 { 56.0 } else { 40.0 };
-            loop {
-                let galley = ui.painter().layout_no_wrap(
-                    hero.title.to_string(),
-                    theme::bold(size),
-                    palette.text,
-                );
-                if galley.size().x <= width || size <= 22.0 {
-                    break;
-                }
-                size -= 6.0;
+            let description = hero.description.as_ref().filter(|text| !text.is_empty());
+            let largest = if cover_size > 200.0 { 96.0 } else { 56.0 };
+            let title = hero_title(ui, hero.title, palette.text, width, largest);
+            // The words stand on the cover's lower edge.
+            let kind = ui.fonts_mut(|fonts| fonts.row_height(&theme::medium(14.0)));
+            let line = kind.max(ui.spacing().interact_size.y);
+            let mut height = kind + 6.0 + title.size().y + 6.0 + line;
+            if description.is_some() {
+                height += line + 6.0;
             }
-            theme::text(ui, hero.title, theme::bold(size), palette.text);
-            if let Some(description) = &hero.description
-                && !description.is_empty()
-            {
+            ui.add_space((cover_size - height).max(0.0));
+            theme::text(ui, hero.kind.as_ref(), theme::medium(14.0), palette.text);
+            ui.add(egui::Label::new(title).selectable(false));
+            if let Some(description) = description {
                 hero_description(app, ui, &palette, description);
             }
             ui.horizontal_wrapped(|ui| {
@@ -227,6 +223,30 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
         });
     });
     ui.add_space(20.0);
+}
+
+/// A page's title as large as fits on one line, up to `largest`. A long one
+/// takes two lines before it gets small.
+pub(super) fn hero_title(
+    ui: &egui::Ui,
+    title: &str,
+    color: Color32,
+    width: f32,
+    largest: f32,
+) -> Arc<egui::Galley> {
+    let laid = |size, rows| widgets::ellipsized(ui, title, theme::bold(size), color, width, rows);
+    let sizes = [96.0, 80.0, 72.0, 64.0, 56.0, 48.0, 40.0, 32.0, 26.0, 22.0];
+    let sizes = || sizes.into_iter().filter(|size| *size <= largest);
+    sizes()
+        .filter(|size| *size >= 48.0)
+        .map(|size| laid(size, 1))
+        .chain(
+            sizes()
+                .filter(|size| *size <= 48.0)
+                .map(|size| laid(size, 2)),
+        )
+        .find(|galley| !galley.elided)
+        .unwrap_or_else(|| laid(22.0, 2))
 }
 
 /// A description on one line, its links clickable as in Spotify: a Spotify
@@ -453,6 +473,23 @@ pub fn actions_row(
             if theme::icon_button(ui, icon, 26.0, color, hover, tooltip).clicked() {
                 app.actions.push(Action::ToggleSaved(uri.clone()));
             }
+        }
+        if let Some(uri) = &actions.play_uri
+            && matches!(util::uri_kind(uri), Some("album" | "playlist"))
+            && theme::icon_button(
+                ui,
+                Icon::CircleArrowDown,
+                26.0,
+                palette.secondary,
+                palette.text,
+                &gettext(locale, "Download"),
+            )
+            .clicked()
+        {
+            app.actions.push(Action::DownloadCollection {
+                uri: uri.clone(),
+                name: actions.name.to_string(),
+            });
         }
         if let Some(seed) = &actions.save_radio
             && theme::icon_button(
@@ -820,11 +857,11 @@ const HEADER_GAP: f32 = 12.0;
 fn column_title(locale: Locale, key: &str) -> Option<Cow<'static, str>> {
     let heading = |text| pgettext(locale, "column heading", text);
     match key {
-        column::TITLE => Some(heading("TITLE")),
-        column::ALBUM => Some(heading("ALBUM")),
-        column::ADDED_BY => Some(heading("ADDED BY")),
-        column::ADDED => Some(heading("DATE ADDED")),
-        column::PLAYS => Some(heading("PLAYS")),
+        column::TITLE => Some(heading("Title")),
+        column::ALBUM => Some(heading("Album")),
+        column::ADDED_BY => Some(heading("Added by")),
+        column::ADDED => Some(heading("Date added")),
+        column::PLAYS => Some(heading("Plays")),
         _ => None,
     }
 }
@@ -1439,12 +1476,12 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             let color = if lit {
                 palette.accent
             } else {
-                palette.secondary
+                palette.subtext()
             };
             let galley = crate::bidi::layout(
                 ui.painter(),
                 &title,
-                theme::regular(12.0),
+                theme::regular(13.0),
                 color,
                 rect.width(),
                 1,
@@ -1476,13 +1513,13 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 let color = if ascending.is_some() {
                     palette.accent
                 } else {
-                    palette.secondary
+                    palette.subtext()
                 };
                 ui.painter().text(
                     pos2(rect.left() + 30.0, rect.center().y),
                     egui::Align2::CENTER_CENTER,
                     "#",
-                    theme::regular(12.0),
+                    theme::regular(13.0),
                     color,
                 );
                 if let Some(ascending) = ascending {
@@ -1507,7 +1544,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 let color = if active.is_some() {
                     palette.accent
                 } else {
-                    palette.secondary
+                    palette.subtext()
                 };
                 Icon::Clock.image(color, 15.0).paint_at(ui, clock);
                 if let Some(sort) = active {
@@ -6141,7 +6178,7 @@ mod tests {
         let mut table = KeyboardTable::new();
         let tree = table.frame(vec![]);
         assert!(
-            node_bounds(&tree, "ALBUM").is_some(),
+            node_bounds(&tree, "Album").is_some(),
             "a wide table has the album"
         );
         assert!(node_bounds(&tree, "A Night at the Opera").is_some());
@@ -6149,11 +6186,11 @@ mod tests {
         table.frame(vec![]);
         let tree = table.frame(vec![]);
         assert!(
-            node_bounds(&tree, "ALBUM").is_none(),
+            node_bounds(&tree, "Album").is_none(),
             "a narrow table drops it"
         );
         assert!(node_bounds(&tree, "A Night at the Opera").is_none());
-        assert!(node_bounds(&tree, "TITLE").is_some());
+        assert!(node_bounds(&tree, "Title").is_some());
     }
 
     /// Dragging a column's heading sideways moves the column, cells and
@@ -6162,8 +6199,8 @@ mod tests {
     fn dragging_a_column_heading_moves_the_column() {
         let mut table = KeyboardTable::new();
         let tree = table.frame(vec![]);
-        let album = node_bounds(&tree, "ALBUM").expect("the album heading");
-        let title = node_bounds(&tree, "TITLE").expect("the title heading");
+        let album = node_bounds(&tree, "Album").expect("the album heading");
+        let title = node_bounds(&tree, "Title").expect("the title heading");
         assert!(album.x0 > title.x0);
         let from = pos2(
             ((album.x0 + album.x1) / 2.0) as f32,
@@ -6181,8 +6218,8 @@ mod tests {
         table.frame(vec![egui::Event::PointerMoved(to)]);
         table.frame(vec![button(to, false)]);
         let tree = table.frame(vec![]);
-        let album = node_bounds(&tree, "ALBUM").expect("the album heading");
-        let title = node_bounds(&tree, "TITLE").expect("the title heading");
+        let album = node_bounds(&tree, "Album").expect("the album heading");
+        let title = node_bounds(&tree, "Title").expect("the title heading");
         assert!(album.x0 < title.x0, "the album moved before the title");
         let album_cell = node_bounds(&tree, "A Night at the Opera").expect("the album link");
         let artist = node_bounds(&tree, "Queen").expect("the artist link");

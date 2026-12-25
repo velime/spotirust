@@ -631,27 +631,27 @@ msgstr "元の順序、逆順"
 
 #: src/ui/widgets.rs:2676
 msgctxt "column heading"
-msgid "TITLE"
+msgid "Title"
 msgstr "タイトル"
 
 #: src/ui/widgets.rs:2705
 msgctxt "column heading"
-msgid "ALBUM"
+msgid "Album"
 msgstr "アルバム"
 
 #: src/ui/widgets.rs:2714
 msgctxt "column heading"
-msgid "ADDED BY"
+msgid "Added by"
 msgstr "追加したユーザー"
 
 #: src/ui/widgets.rs:2723
 msgctxt "column heading"
-msgid "DATE ADDED"
+msgid "Date added"
 msgstr "追加日"
 
 #: src/ui/widgets.rs:2732
 msgctxt "column heading"
-msgid "PLAYS"
+msgid "Plays"
 msgstr "再生回数"
 
 #: src/ui/widgets.rs:2753 src/ui/widgets.rs:2783
@@ -5215,4 +5215,8 @@ msgstr ""
 #: src/ui/listening_stats.rs
 msgctxt "weekday"
 msgid "Sun"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Verified Artist"
 msgstr ""

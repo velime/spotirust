@@ -637,28 +637,28 @@ msgstr "Özgün sıra, ters çevrilmiş"
 
 #: src/ui/widgets.rs:2676
 msgctxt "column heading"
-msgid "TITLE"
-msgstr "BAŞLIK"
+msgid "Title"
+msgstr "Başlık"
 
 #: src/ui/widgets.rs:2705
 msgctxt "column heading"
-msgid "ALBUM"
-msgstr "ALBÜM"
+msgid "Album"
+msgstr "Albüm"
 
 #: src/ui/widgets.rs:2714
 msgctxt "column heading"
-msgid "ADDED BY"
-msgstr "EKLEYEN"
+msgid "Added by"
+msgstr "Ekleyen"
 
 #: src/ui/widgets.rs:2723
 msgctxt "column heading"
-msgid "DATE ADDED"
-msgstr "EKLENME TARİHİ"
+msgid "Date added"
+msgstr "Eklenme tarihi"
 
 #: src/ui/widgets.rs:2732
 msgctxt "column heading"
-msgid "PLAYS"
-msgstr "DİNLENME"
+msgid "Plays"
+msgstr "Dinlenme"
 
 #: src/ui/widgets.rs:2753 src/ui/widgets.rs:2783
 msgid "Sort by duration"
@@ -5224,4 +5224,8 @@ msgstr ""
 #: src/ui/listening_stats.rs
 msgctxt "weekday"
 msgid "Sun"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Verified Artist"
 msgstr ""

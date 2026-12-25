@@ -259,7 +259,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     let mut responses = vec![cover_response, title_response];
     text_ui.horizontal_top(|ui| {
         if now.artists.is_empty() {
-            let response = theme::link(ui, &now.subtitle, theme::regular(12.0), palette.secondary)
+            let response = theme::link(ui, &now.subtitle, theme::regular(12.0), palette.subtext())
                 .interact(drag_sense);
             if response.clicked()
                 && let Some(id) = &now.show_id
@@ -271,12 +271,12 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             ui.spacing_mut().item_spacing.x = 0.0;
             for (index, artist) in now.artists.iter().enumerate() {
                 if index > 0 {
-                    theme::text(ui, ", ", theme::regular(12.0), palette.secondary);
+                    theme::text(ui, ", ", theme::regular(12.0), palette.subtext());
                 }
                 let response = if artist.id.is_some() {
-                    theme::link(ui, &artist.name, theme::regular(12.0), palette.secondary)
+                    theme::link(ui, &artist.name, theme::regular(12.0), palette.subtext())
                 } else {
-                    theme::text(ui, &artist.name, theme::regular(12.0), palette.secondary)
+                    theme::text(ui, &artist.name, theme::regular(12.0), palette.subtext())
                 }
                 .interact(drag_sense);
                 if response.clicked()
@@ -835,7 +835,7 @@ fn extra_button(
     let (color, hover) = if active {
         (palette.accent, palette.accent_hover)
     } else {
-        (palette.text, palette.secondary)
+        (palette.secondary, palette.text)
     };
     let response = theme::icon_button(ui, icon, 18.0, color, hover, label);
     if active {

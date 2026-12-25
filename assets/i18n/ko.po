@@ -631,27 +631,27 @@ msgstr "원래 순서의 역순"
 
 #: src/ui/widgets.rs:2676
 msgctxt "column heading"
-msgid "TITLE"
+msgid "Title"
 msgstr "제목"
 
 #: src/ui/widgets.rs:2705
 msgctxt "column heading"
-msgid "ALBUM"
+msgid "Album"
 msgstr "앨범"
 
 #: src/ui/widgets.rs:2714
 msgctxt "column heading"
-msgid "ADDED BY"
+msgid "Added by"
 msgstr "추가한 사람"
 
 #: src/ui/widgets.rs:2723
 msgctxt "column heading"
-msgid "DATE ADDED"
+msgid "Date added"
 msgstr "추가한 날짜"
 
 #: src/ui/widgets.rs:2732
 msgctxt "column heading"
-msgid "PLAYS"
+msgid "Plays"
 msgstr "재생 횟수"
 
 #: src/ui/widgets.rs:2753 src/ui/widgets.rs:2783
@@ -5132,4 +5132,8 @@ msgstr ""
 #: src/ui/listening_stats.rs
 msgctxt "weekday"
 msgid "Sun"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Verified Artist"
 msgstr ""

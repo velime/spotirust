@@ -1358,7 +1358,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>, view: cont
                                 rect.center().y + 10.0,
                                 &entry.subtitle,
                                 theme::regular(14.0),
-                                palette.secondary,
+                                palette.subtext(),
                             );
                         }
                     } else if compact {
@@ -1727,7 +1727,7 @@ fn library_grid(
                                 ),
                                 &entry.grid_subtitle,
                                 theme::regular(12.0),
-                                palette.secondary,
+                                palette.subtext(),
                             );
 
                             if pinned {

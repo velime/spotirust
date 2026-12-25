@@ -2075,7 +2075,7 @@ pub(crate) fn number_cell(
         let color = if look.is_current {
             palette.accent
         } else {
-            palette.secondary
+            palette.subtext()
         };
         let label = row.number.unwrap_or(row.index + 1).to_string();
         ui.painter().text(
@@ -2160,7 +2160,7 @@ fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &
     );
     let now = jiff::Timestamp::now();
     let label = util::format_relative_date(locale, added, now);
-    line.text(&label, theme::regular(12.0), palette.secondary);
+    line.text(&label, theme::regular(12.0), palette.subtext());
     if util::is_relative_date(added, now) {
         line.ui()
             .ctx()
@@ -2195,7 +2195,7 @@ pub(crate) fn title_cell(
     let subtitle_color = if look.hovered {
         palette.text
     } else {
-        palette.secondary
+        palette.subtext()
     };
     let added = row
         .added_at
@@ -2343,7 +2343,7 @@ fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowL
     let subtitle_color = if look.hovered {
         palette.text
     } else {
-        palette.secondary
+        palette.subtext()
     };
     let response = ui.link(&album.name, theme::regular(13.0), subtitle_color);
     if response.clicked() && !album.id.is_empty() {
@@ -2363,7 +2363,7 @@ pub(crate) fn added_by_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell
             cell.center().y,
             adder,
             theme::regular(13.0),
-            palette.secondary,
+            palette.subtext(),
         );
     }
 }
@@ -2383,7 +2383,7 @@ pub(crate) fn added_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
             egui::Align2::LEFT_CENTER,
             &label,
             theme::regular(13.0),
-            app.palette.secondary,
+            app.palette.subtext(),
         );
         // Relative labels cross a boundary while the table is idle, so
         // keep the visible value in step with the clock.
@@ -2402,7 +2402,7 @@ pub(crate) fn plays_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
             egui::Align2::LEFT_CENTER,
             util::format_count(*plays),
             theme::regular(13.0),
-            app.palette.secondary,
+            app.palette.subtext(),
         );
     }
 }
@@ -2499,7 +2499,7 @@ fn heart_look(app: &App, saved: Option<bool>) -> (Icon, Color32, Color32, std::r
     } else {
         (
             Icon::Heart,
-            palette.secondary,
+            palette.subtext(),
             palette.text,
             row_button_name(app.locale, "Save to Liked Songs"),
         )
@@ -2513,7 +2513,7 @@ pub(crate) fn duration_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell
         egui::Align2::RIGHT_CENTER,
         util::format_duration_ms(row.item.duration_ms()),
         theme::regular(13.0),
-        palette.secondary,
+        palette.subtext(),
     );
 }
 
@@ -2537,7 +2537,7 @@ pub(crate) fn more_cell(
         more_rect,
         Icon::Ellipsis,
         18.0,
-        palette.secondary,
+        palette.subtext(),
         palette.text,
         hidden,
         &row_button_name(app.locale, "More"),
@@ -2564,7 +2564,7 @@ pub(crate) fn more_button_at(
         rect,
         Icon::Ellipsis,
         18.0,
-        palette.secondary,
+        palette.subtext(),
         palette.text,
         hidden,
         &row_button_name(app.locale, "More"),
@@ -2797,7 +2797,7 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
 pub(crate) fn explicit_badge(line: &mut Line<'_>, palette: &Palette) {
     let rect = line.square(15.0);
     let painter = line.ui().painter();
-    painter.rect_filled(rect, CornerRadius::same(2), palette.secondary);
+    painter.rect_filled(rect, CornerRadius::same(2), palette.subtext());
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -2872,7 +2872,7 @@ pub fn card_row_height(ui: &mut Ui) -> f32 {
     const SUBTITLE_GAP: f32 = 2.0;
     const BOTTOM_PAD: f32 = 8.0;
     let image_size = CARD_ART;
-    let title_font = theme::semibold(15.0);
+    let title_font = theme::medium(16.0);
     let subtitle_font = theme::regular(14.0);
     let (title_row, subtitle_row) = ui.fonts_mut(|fonts| {
         (
@@ -2881,6 +2881,14 @@ pub fn card_row_height(ui: &mut Ui) -> f32 {
         )
     });
     PAD + image_size + TITLE_GAP + title_row + SUBTITLE_GAP + 2.0 * subtitle_row + BOTTOM_PAD
+}
+
+/// How far something has lit up under the pointer, from 0 to 1.
+pub fn hover_fade(ui: &Ui, id: egui::Id, hovered: bool) -> f32 {
+    let seconds = crate::motion::seconds(ui.ctx(), 0.18);
+    let id = id.with("hover-fade");
+    let lit = ui.ctx().animate_bool_with_time(id, hovered, seconds);
+    egui::emath::easing::cubic_out(lit)
 }
 
 /// A cover-and-title card for grids and shelves.
@@ -2904,7 +2912,7 @@ pub fn card(
     const BOTTOM_PAD: f32 = 8.0;
     let image_size = CARD_ART;
     let text_width = image_size;
-    let title_font = theme::semibold(15.0);
+    let title_font = theme::medium(16.0);
     let subtitle_font = theme::regular(14.0);
     // Every card reserves the title row and two subtitle rows, whatever its
     // own subtitle needs: a two-line subtitle then sits inside the hover
@@ -2932,13 +2940,14 @@ pub fn card(
     let mut play = false;
     if ui.is_rect_visible(rect) {
         let hovered = ui.rect_contains_pointer(rect);
-        if hovered {
+        let lit = hover_fade(ui, response.id, hovered);
+        if lit > 0.0 {
             ui.painter().rect_filled(
                 rect,
                 CornerRadius::same(theme::RADIUS),
                 palette
                     .surface_hover
-                    .gamma_multiply(if palette.dark { 0.8 } else { 1.0 }),
+                    .gamma_multiply(if palette.dark { 0.8 } else { 1.0 } * lit),
             );
         }
         let image_rect = Rect::from_min_size(rect.min + vec2(PAD, PAD), Vec2::splat(image_size));
@@ -2969,7 +2978,7 @@ pub fn card(
             ui,
             subtitle,
             subtitle_font,
-            palette.secondary,
+            palette.subtext(),
             text_width,
             2,
         );
@@ -2983,11 +2992,15 @@ pub fn card(
             _ => subtitle_rect.min,
         };
         ui.painter()
-            .galley(subtitle_pos, subtitle_galley, palette.secondary);
+            .galley(subtitle_pos, subtitle_galley, palette.subtext());
 
         if playable && hovered {
             let button_rect = Rect::from_center_size(
-                pos2(image_rect.right() - 26.0, image_rect.bottom() - 26.0),
+                // It rises into its place as it appears.
+                pos2(
+                    image_rect.right() - 26.0,
+                    image_rect.bottom() - 26.0 + 8.0 * (1.0 - lit),
+                ),
                 Vec2::splat(44.0),
             );
             let mut child = ui.new_child(
@@ -2995,6 +3008,7 @@ pub fn card(
                     .max_rect(button_rect)
                     .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
             );
+            child.multiply_opacity(lit);
             play = theme::circle_button(
                 &mut child,
                 if playing {

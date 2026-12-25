@@ -255,6 +255,7 @@ fn songs(app: &mut App, ui: &mut egui::Ui) {
             row_offset: 0,
             pagination: None,
             context,
+            editable_playlist_name: None,
             show_album: true,
             show_cover: true,
             show_added: false,

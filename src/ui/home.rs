@@ -340,11 +340,17 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui, feed: Feed) {
                     break;
                 };
                 let (rect, response) =
-                    ui.allocate_exact_size(vec2(tile_width, TILE_HEIGHT), Sense::click());
+                    ui.allocate_exact_size(vec2(tile_width, TILE_HEIGHT), Sense::click_and_drag());
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name)
                 });
                 theme::focus_ring(ui, &response);
+                if let Some(uri) = uri
+                    .as_deref()
+                    .filter(|uri| crate::util::uri_kind(uri) == Some("album"))
+                {
+                    widgets::set_album_drag(ui.ctx(), &response, uri, name, image.as_deref());
+                }
                 if ui.is_rect_visible(rect) {
                     let hovered = ui.rect_contains_pointer(rect);
                     let lit = widgets::hover_fade(ui, response.id, hovered);
@@ -467,6 +473,7 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui) {
     let open = widgets::linked_shelf(
         ui,
         &palette,
+        app.locale,
         "new-releases",
         &gettext(app.locale, "New releases"),
         |ui| {
@@ -506,6 +513,13 @@ fn release_card(app: &mut App, ui: &mut egui::Ui, album: &Album) {
         &subtitle,
         widgets::CardCover::square(playing_here),
     );
+    widgets::set_album_drag(
+        ui.ctx(),
+        &card.response,
+        &album.uri,
+        &album.name,
+        pick_image(&album.images, card_art),
+    );
     if card.play {
         if context_here {
             app.actions.push(Action::TogglePlay);
@@ -536,6 +550,7 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
             widgets::shelf(
                 ui,
                 &palette,
+                app.locale,
                 "recent",
                 &gettext(app.locale, "Recently played"),
                 |ui| widgets::skeleton_cards(ui, &palette, app.locale, 7, false),
@@ -546,6 +561,7 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
             widgets::shelf(
                 ui,
                 &palette,
+                app.locale,
                 "recent",
                 &gettext(app.locale, "Recently played"),
                 |ui| {
@@ -573,6 +589,7 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "recent",
         &gettext(app.locale, "Recently played"),
         |ui| {
@@ -701,7 +718,7 @@ fn podcasts(app: &mut App, ui: &mut egui::Ui) {
     let episodes = podcast_episodes(
         &app.home.podcasts,
         |show| app.audiobook_shows.contains(&show.uri) || app.is_saved(&show.uri) == Some(false),
-        jiff::Zoned::now().date(),
+        jiff::ZonedDateTime::now().date(),
     );
     if episodes.is_empty() {
         return;
@@ -709,11 +726,19 @@ fn podcasts(app: &mut App, ui: &mut egui::Ui) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "podcasts",
         &gettext(app.locale, "Your podcasts"),
         |ui| {
             for (show, episode, reason) in &episodes {
+                // Only the podcast's paying subscribers can play it (#1361).
+                let locked = app.is_subscriber_only(&episode.uri);
                 let subtitle = match reason {
+                    _ if locked => {
+                        // Translators: {show} is the podcast's name.
+                        gettext(app.locale, "Subscribers only • {show}")
+                            .replace("{show}", &show.name)
+                    }
                     EpisodeReason::Continue { left_ms } => {
                         // Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
                         gettext(app.locale, "{time} left • {show}")
@@ -736,7 +761,10 @@ fn podcasts(app: &mut App, ui: &mut egui::Ui) {
                         .or_else(|| pick_image(&show.images, card_art)),
                     &episode.name,
                     &subtitle,
-                    widgets::CardCover::square(false),
+                    widgets::CardCover {
+                        playable: !locked,
+                        ..widgets::CardCover::square(false)
+                    },
                 );
                 if card.play {
                     app.actions.push(Action::PlayEpisode {
@@ -771,6 +799,7 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
             widgets::shelf(
                 ui,
                 &palette,
+                app.locale,
                 "top-artists",
                 &gettext(app.locale, "Your top artists"),
                 |ui| widgets::skeleton_cards(ui, &palette, app.locale, 7, true),
@@ -781,6 +810,7 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
             widgets::shelf(
                 ui,
                 &palette,
+                app.locale,
                 "top-artists",
                 &gettext(app.locale, "Your top artists"),
                 |ui| {
@@ -796,6 +826,7 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
     widgets::shelf(
         ui,
         &palette,
+        app.locale,
         "top-artists",
         &gettext(app.locale, "Your top artists"),
         |ui| {
@@ -899,6 +930,7 @@ fn track_list(
                 show_album: true,
                 added_at: None,
                 added_by: None,
+                added_by_id: None,
                 show_added_by: false,
                 show_plays: false,
                 compact: false,
@@ -978,6 +1010,7 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
                 show_album: true,
                 added_at: None,
                 added_by: None,
+                added_by_id: None,
                 show_added_by: false,
                 show_plays: false,
                 compact: false,

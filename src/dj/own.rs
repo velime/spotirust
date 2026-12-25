@@ -93,7 +93,7 @@ impl Taste<'_> {
     }
 
     fn this_hour(&self) -> Vec<Track> {
-        let hour = |at: Timestamp| at.to_zoned(self.zone.clone()).hour();
+        let hour = |at: Timestamp| at.to_zoned_datetime(self.zone.clone()).hour();
         let now = hour(self.now);
         self.played(|at| {
             Timestamp::from_second(at).is_ok_and(|at| {

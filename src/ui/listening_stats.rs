@@ -75,7 +75,7 @@ pub fn page(app: &mut App, ui: &mut Ui) {
 
 /// The report of `view`, made anew only when something it shows has changed.
 fn snapshot(app: &App, ui: &Ui, view: View) -> Arc<Report> {
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     let version = egui::Id::unique((
         app.log.revision(),
         app.known_artists.revision,

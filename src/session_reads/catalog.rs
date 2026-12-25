@@ -16,7 +16,9 @@ use librespot_protocol::extension_kind::ExtensionKind;
 use librespot_protocol::metadata as proto;
 use protobuf::{EnumOrUnknown, Message};
 
-use super::{Failure, images, iso8601, metadata, metadata_tolerating, non_empty, station_songs};
+use super::{
+    Failure, Market, images, iso8601, metadata, metadata_tolerating, non_empty, station_songs,
+};
 use crate::api::ApiError;
 use crate::api::models::{
     Album, Artist, ArtistRef, Copyright, CursorPage, Cursors, Episode, Page, PlayableItem,
@@ -828,7 +830,8 @@ pub async fn search_songs(session: &Session, query: &str) -> Result<Vec<Track>, 
     let mut uris = station_songs(&context);
     uris.truncate(PAGE as usize);
     let tolerated = uris.iter().map(SpotifyUri::to_uri).collect();
-    let mut found = metadata_tolerating(session, uris.iter(), &tolerated).await?;
+    let market = Market::of(session);
+    let mut found = metadata_tolerating(session, market.as_ref(), uris.iter(), &tolerated).await?;
     Ok(uris
         .iter()
         .filter_map(|uri| match found.remove(&uri.to_uri()) {

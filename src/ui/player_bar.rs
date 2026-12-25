@@ -219,6 +219,18 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             .layout_no_wrap(" •".into(), theme::medium(14.0), palette.text)
     });
     let dot_width = dot.as_ref().map_or(0.0, |dot| dot.size().x);
+    // What Soloist reports for the song, on a line of its own under the
+    // artist, as Spotify's Lossless is. Without it the two lines stay centred.
+    let format = app.soloist_stream(&now.uri).map(|stream| {
+        let colour = if stream.lossless() {
+            palette.accent
+        } else {
+            palette.secondary
+        };
+        let detail = stream_detail(app.locale, stream, app.settings.soloist_normalize);
+        (stream.label(), colour, detail)
+    });
+    let format_font = theme::medium(12.0);
     let displayed_text_width: f32 = {
         let title =
             ui.painter()
@@ -228,11 +240,22 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             theme::regular(12.0),
             palette.secondary,
         );
+        let format = format.as_ref().map_or(0.0, |(label, colour, _)| {
+            ui.painter()
+                .layout_no_wrap(label.clone(), format_font.clone(), *colour)
+                .size()
+                .x
+        });
         (title.size().x + dot_width)
             .max(subtitle.size().x)
+            .max(format)
             .min(text_width)
     };
-    let info_rect = Rect::from_min_size(pos2(text_left, cy - 16.0), vec2(text_width, 37.0));
+    let text_height = if format.is_some() { 53.0 } else { 37.0 };
+    let info_rect = Rect::from_min_size(
+        pos2(text_left, (cy - text_height / 2.0).round()),
+        vec2(text_width, text_height),
+    );
 
     let mut text_ui = ui.new_child(
         UiBuilder::new()
@@ -242,8 +265,14 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     text_ui.set_clip_rect(info_rect.intersect(ui.clip_rect()));
     text_ui.spacing_mut().item_spacing.y = 2.0;
     text_ui.set_max_width(text_width - dot_width);
-    let title_response = theme::link(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
-        .interact(drag_sense);
+    // A title with nowhere to go reads as plain text: only a real
+    // destination earns the link's underline.
+    let title_response = if now.album_id.is_some() || now.show_id.is_some() {
+        theme::link(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
+    } else {
+        theme::text(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
+    }
+    .interact(drag_sense);
     text_ui.set_max_width(text_width);
     if let Some(dot) = dot {
         let at = title_response.rect.right_top();
@@ -259,8 +288,14 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     let mut responses = vec![cover_response, title_response];
     text_ui.horizontal_top(|ui| {
         if now.artists.is_empty() {
-            let response = theme::link(ui, &now.subtitle, theme::regular(12.0), palette.subtext())
-                .interact(drag_sense);
+            // An episode: the line under the title is the show's name, a
+            // link only when the show's page exists.
+            let response = if now.show_id.is_some() {
+                theme::link(ui, &now.subtitle, theme::regular(12.0), palette.subtext())
+            } else {
+                theme::text(ui, &now.subtitle, theme::regular(12.0), palette.subtext())
+            }
+            .interact(drag_sense);
             if response.clicked()
                 && let Some(id) = &now.show_id
             {
@@ -288,6 +323,14 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             }
         }
     });
+    if let Some((label, colour, detail)) = format {
+        // It takes the pointer as the other lines do, so the visualizer
+        // behind it is not hovered and keeps its own tooltip away (#1512).
+        let response = theme::text(&mut text_ui, label, format_font, colour)
+            .interact(drag_sense)
+            .on_hover_text(detail);
+        responses.push(response);
+    }
     if responses
         .iter()
         .any(|response| response.drag_started_by(egui::PointerButton::Primary))
@@ -301,6 +344,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 items: vec![item.clone()],
                 from: None,
                 source_playlist: None,
+                from_queue: false,
             },
         );
     }
@@ -412,7 +456,15 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                         let mut checks = ui
                             .data(|data| data.get_temp::<PlaylistChecks>(checks_id))
                             .filter(|checks| checks.uri == item.uri())
-                            .unwrap_or_else(|| PlaylistChecks::new(app, item));
+                            .unwrap_or_else(|| {
+                                let checks = PlaylistChecks::new(app, item);
+                                if checks.has_unread() {
+                                    app.actions
+                                        .push(Action::FindInPlaylists(checks.uri.clone()));
+                                }
+                                checks
+                            });
+                        checks.learn(app);
                         let before = app.actions.len();
                         let field = super::widgets::playlist_picker(
                             ui,
@@ -561,6 +613,16 @@ fn transport_id(ui: &mut egui::Ui, name: &'static str) -> egui::Id {
     ui.scope_id().with(("transport", name))
 }
 
+/// Whether the transport draws its loading spinner in place of play/pause.
+/// It spins from a press of Play or a song pick until Spotify reacts. A play
+/// held for a connecting engine keeps the pause control instead: the wait may
+/// be long, and Pause is what cancels it (#1324).
+pub(crate) fn transport_shows_spinner(app: &App, now: Option<&NowPlaying>) -> bool {
+    let playing = now.is_some_and(|now| now.playing);
+    let loading = now.is_some_and(|now| now.loading);
+    (loading || app.any_play_pending()) && !(playing && app.play_held())
+}
+
 fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region: Rect) {
     let palette = app.palette;
     // Everything here is placed with explicit rects: egui's implicit rows
@@ -572,7 +634,6 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     let cy = region.center().y - 12.0;
     let enabled = now.is_some_and(|now| now.can_control) || app.is_connected();
     let playing = now.is_some_and(|now| now.playing);
-    let loading = now.is_some_and(|now| now.loading);
     let shuffle = now.map_or_else(|| app.playing_context_shuffle(), |now| now.shuffle);
     let repeat = now.map(|now| now.repeat).unwrap_or_default();
     let skip_color = if enabled { palette.text } else { palette.dim };
@@ -648,7 +709,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     }
 
     let disc = slot(widths[2]);
-    if loading || app.any_play_pending() {
+    if transport_shows_spinner(app, now) {
         let mut cell = centered(ui, disc);
         theme::circle_spinner(
             &mut cell,
@@ -898,7 +959,7 @@ fn output_controls(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, v
         if extra_button(
             ui,
             &palette,
-            Icon::Monitor,
+            Icon::PictureInPicture,
             false,
             super::keys::platform_shortcut(
                 &gettext(app.locale, "Mini player (Ctrl+M)"),
@@ -1065,41 +1126,6 @@ fn panel_controls(
     {
         app.actions.push(Action::ToggleFriendsPanel);
     }
-    stream_badge(app, ui, now, transport_right);
-}
-
-fn stream_badge(app: &App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
-    let Some(stream) = now.and_then(|now| app.soloist_stream(&now.uri)) else {
-        return;
-    };
-    let palette = app.palette;
-    let colour = if stream.lossless() {
-        palette.accent
-    } else {
-        palette.secondary
-    };
-    let font = theme::semibold(12.0);
-    let galley = ui.painter().layout_no_wrap(stream.label(), font, colour);
-    let padding = vec2(6.0, 2.0);
-    let size = galley.size() + padding * 2.0;
-    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - size.x;
-    if left - transport_right < TRANSPORT_GAP {
-        return;
-    }
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter();
-    painter.rect_stroke(
-        rect,
-        4.0,
-        egui::Stroke::new(1.0, colour),
-        egui::StrokeKind::Inside,
-    );
-    painter.galley(rect.min + padding, galley, colour);
-    response.on_hover_text(stream_detail(
-        app.locale,
-        stream,
-        app.settings.soloist_normalize,
-    ));
 }
 
 fn stream_detail(

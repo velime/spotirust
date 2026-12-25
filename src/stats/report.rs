@@ -163,7 +163,7 @@ pub fn report(
         let Ok(at) = Timestamp::from_second(listen.at) else {
             continue;
         };
-        let local = at.to_zoned(zone.clone());
+        let local = at.to_zoned_datetime(zone.clone());
         let day = local.date();
         if !dates.contains(&day) {
             continue;
@@ -276,7 +276,10 @@ mod tests {
     }
 
     fn at(day: Date, hour: i8) -> i64 {
-        let time = day.at(hour, 0, 0, 0).to_zoned(TimeZone::UTC).unwrap();
+        let time = day
+            .at(hour, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
         time.timestamp().as_second()
     }
 

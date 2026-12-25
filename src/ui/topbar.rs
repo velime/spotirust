@@ -14,9 +14,14 @@ const AVATAR_SIZE: f32 = 48.0;
 const ICON_BUTTON_ICON: f32 = 18.0;
 const ICON_BUTTON_SIZE: f32 = 30.0;
 const SPINNER_SIZE: f32 = 15.0;
+/// A badge is as tall as its text plus this, and as wide as its text plus
+/// the icon and matching padding at both ends.
 const BADGE_PADDING_Y: f32 = 12.0;
-const DEVICE_BADGE_PADDING: f32 = 28.0;
-const UPDATE_BADGE_PADDING: f32 = 32.0;
+const BADGE_ICON_CENTER: f32 = 14.0;
+const BADGE_TEXT_LEFT: f32 = 24.0;
+/// The text starts 24 px in; leave 8 px after it to match the space before
+/// the icon.
+const BADGE_PADDING_X: f32 = BADGE_TEXT_LEFT + 8.0;
 
 /// The minimum usable content column, independent of the window caption.
 pub fn least_width(_ctx: &egui::Context) -> f32 {
@@ -32,6 +37,22 @@ fn search_bounds(width: f32, start: f32, end: f32) -> (f32, f32) {
     )
 }
 
+/// The account menu's width inside its hairline edge.
+const ACCOUNT_MENU_WIDTH: f32 = 200.0;
+
+/// Where the account menu's left edge goes so that it ends at the avatar's
+/// right edge: `avatar` with its left moved there, on a whole pixel.
+/// Lined up by its end, the menu was placed from the width it measured on
+/// the last frame, and at a zoom such as 90% that width depends on where
+/// the menu sits on the pixel grid, so each repaint moved it a pixel and
+/// back. From its start, its place no longer depends on its width.
+fn account_menu_anchor(avatar: egui::Rect, pixels_per_point: f32) -> egui::Rect {
+    // The hairline edge takes a point on each side.
+    let left = avatar.right() - ACCOUNT_MENU_WIDTH - 2.0;
+    let left = (left * pixels_per_point).round() / pixels_per_point;
+    egui::Rect::from_min_max(egui::pos2(left, avatar.top()), avatar.max)
+}
+
 /// A pill at the right end of the bar: an icon with its label, or the icon
 /// alone once the bar is too narrow to spare the room for words.
 fn badge(
@@ -39,12 +60,11 @@ fn badge(
     palette: &Palette,
     icon: Icon,
     galley: Arc<Galley>,
-    padding: f32,
     labels: bool,
 ) -> egui::Response {
     let height = galley.size().y + BADGE_PADDING_Y;
     let size = if labels {
-        vec2(galley.size().x + padding, height)
+        vec2(galley.size().x + BADGE_PADDING_X, height)
     } else {
         Vec2::splat(height)
     };
@@ -57,7 +77,7 @@ fn badge(
     ui.painter()
         .rect_filled(rect, CornerRadius::same(14), palette.surface_hover);
     let icon_center = if labels {
-        pos2(rect.left() + 14.0, rect.center().y)
+        pos2(rect.left() + BADGE_ICON_CENTER, rect.center().y)
     } else {
         rect.center()
     };
@@ -67,7 +87,10 @@ fn badge(
     );
     if labels {
         ui.painter().galley(
-            pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0),
+            pos2(
+                rect.left() + BADGE_TEXT_LEFT,
+                rect.center().y - galley.size().y / 2.0,
+            ),
             galley,
             palette.accent,
         );
@@ -350,10 +373,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 + if downloads { 36.0 } else { 0.0 };
             let labels_width = device_galley
                 .as_ref()
-                .map_or(0.0, |g| g.size().x + DEVICE_BADGE_PADDING + 8.0)
+                .map_or(0.0, |g| g.size().x + BADGE_PADDING_X + 8.0)
                 + update_galley
                     .as_ref()
-                    .map_or(0.0, |g| g.size().x + UPDATE_BADGE_PADDING + 8.0);
+                    .map_or(0.0, |g| g.size().x + BADGE_PADDING_X + 8.0);
             let labels = width * 0.5 - 265.0 >= controls + labels_width;
             let badges = if labels {
                 labels_width
@@ -525,11 +548,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 theme::focus_ring(ui, &response);
                 let response = response.on_hover_text(&name);
+                let anchor = account_menu_anchor(response.rect, ui.ctx().pixels_per_point());
                 fastframe_ui::Menu::new()
-                    .min_width(200.0)
-                    .max_width(200.0)
-                    .placement(fastframe_ui::PopoverPlacement::BottomEnd)
-                    .show(&response, |menu| {
+                    .min_width(ACCOUNT_MENU_WIDTH)
+                    .max_width(ACCOUNT_MENU_WIDTH)
+                    .placement(fastframe_ui::PopoverPlacement::BottomStart)
+                    .show_beside(&response, anchor, |menu| {
                         let ui = menu.ui();
                         ui.add_space(4.0);
                         // The plan sits right under the name, as one block:
@@ -671,14 +695,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 // Where playback is.
                 if let Some(galley) = device_galley {
                     let device = galley.text().to_owned();
-                    let response = badge(
-                        ui,
-                        &palette,
-                        device_icon,
-                        galley,
-                        DEVICE_BADGE_PADDING,
-                        labels,
-                    );
+                    let response = badge(ui, &palette, device_icon, galley, labels);
                     // Without its label the badge still has to say where
                     // playback went.
                     let response = if labels {
@@ -693,20 +710,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 // A newer release. Most people never visit a releases page,
                 // so the app says so, quietly, until they do.
                 if let (Some(galley), Some(update)) = (update_galley, update)
-                    && badge(
-                        ui,
-                        &palette,
-                        Icon::Info,
-                        galley,
-                        UPDATE_BADGE_PADDING,
-                        labels,
-                    )
-                    .on_hover_text(
-                        // Translators: {version} is a version number such as 1.2.0.
-                        gettext(locale, "Version {version} is available.")
-                            .replace("{version}", &update.version),
-                    )
-                    .clicked()
+                    && badge(ui, &palette, Icon::Info, galley, labels)
+                        .on_hover_text(
+                            // Translators: {version} is a version number such as 1.2.0.
+                            gettext(locale, "Version {version} is available.")
+                                .replace("{version}", &update.version),
+                        )
+                        .clicked()
                 {
                     app.actions.push(Action::ShowUpdate);
                 }
@@ -735,5 +745,27 @@ mod tests {
             let (x, size) = search_bounds(w as f32, start, end);
             assert!(x >= start && x + size <= end && size <= 530.0);
         }
+    }
+
+    #[test]
+    fn badge_leaves_matching_end_padding() {
+        let ctx = egui::Context::default();
+        let palette = Palette::dark();
+        let mut rect = egui::Rect::NOTHING;
+        let mut text_width = 0.0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let galley = ui.painter().layout_no_wrap(
+                "Playing on ZenbookS16".into(),
+                theme::medium(12.5),
+                palette.accent,
+            );
+            text_width = galley.size().x;
+            rect = badge(ui, &palette, Icon::Laptop, galley, true).rect;
+        });
+        output.textures_delta.clear();
+        let right_padding = rect.width() - (BADGE_TEXT_LEFT + text_width);
+        let left_icon_box_padding = BADGE_ICON_CENTER - 13.0 / 2.0;
+        assert_eq!(right_padding, 8.0);
+        assert!((right_padding - left_icon_box_padding).abs() <= 0.5);
     }
 }

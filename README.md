@@ -49,7 +49,9 @@ people updating see this choice once after sign-in on supported platforms.
 **Use the built-in player** keeps librespot, with Spotifast's EQ, visualizers,
 local files and full queue editing. The choice is remembered.
 On Linux with PipeWire, Soloist also supports Spotifast’s EQ and visualizers
-through a private audio route. [Native audio support](https://spotifast.rocks/soloist/#native-audio)
+through a private audio route. If your screen-sharing app lets you choose an
+audio stream, select **Spotifast** to share playback at the level set in the app.
+[Native audio support](https://spotifast.rocks/soloist/#native-audio)
 adds EQ and visualizers on macOS 14.2 or newer, and visualizers on Windows 11,
 including MilkDrop. Windows Soloist playback does not support audible EQ.
 The Mac route keeps Soloist at full volume after redirecting its output,
@@ -71,28 +73,30 @@ Spotify lyrics without changing players.
 
 | Feature | What you can do |
 |---|---|
-| **Library and search** | Browse playlists, Liked Songs, albums, artists, and podcasts. Discover upcoming albums on artist pages and open their countdown to pre-save. Search the catalogue and edit playlists you own. Copy a song's link, title, or artists from its menu. |
+| **Library and search** | Browse playlists, Liked Songs, albums, artists, and podcasts. Open your liked songs by an artist from their page. Drag a row of cards sideways or use its arrows to see more. Discover upcoming albums on artist pages and open their countdown to pre-save. Search the catalogue and edit playlists you own. Skip songs already in a playlist when adding a selection. New playlists pick up Spotify's generated cover on the page and in the Library while you listen. A song radio counts the starting song in the mix. Copy a song's link, title, or artists from its menu. |
 | **Local files** | Play the local files your playlists list from a folder you choose in Settings, at any sample rate. Names show spaces and accents correctly, including in cached playlists. |
 | **Lyrics** | Spotify lyrics when the playback session is signed in, with LRCLIB as fallback. Temporary LRCLIB overloads retry and try search; older cached lyrics remain available during outages. |
-| **Spotify Connect** | Play on this computer or control playback on your other devices, including Google Cast speakers and groups. Cast devices appear as they are discovered; frequently and recently chosen outputs rise to the top. Remote volume keeps your chosen level while Spotify updates. |
+| **Spotify Connect** | Play on this computer or control playback on your other devices, including Google Cast speakers and groups. Cast devices appear as they are discovered; frequently and recently chosen outputs rise to the top. Remote volume keeps your chosen level while Spotify updates. On Sonos, you can hear the volume change as you drag the slider, and the song you select stays highlighted while the speaker catches up. When playback moves from the selected device to another one, the controls follow it. If the selected device has left Spotify, Play can continue on this computer. The progress bar starts moving when the other device accepts a song. |
 | **DJ** | Spotify's own DJ with its voice where your account has it. Elsewhere, sets put together on this computer from what you play and like. |
-| **Queue** | Add songs to the queue, or choose **Play next** to put a song or selection first when playing on this computer. |
+| **Queue** | Add songs to the queue, or choose **Play next** to put a song or selection first when playing on this computer. Previous highlights the song you are going back to as soon as you press it when the built-in player knows the history. |
 | **Themes** | Choose light, dark, system appearance, or custom colours, with one theme for light mode and one for dark mode that switch with the system. On Omarchy, follow your desktop theme, in the panel, selection and muted shades each theme defines ([details](https://spotifast.rocks/settings-and-files/#follow-an-omarchy-theme)). |
-| **Desktop controls** | Use keyboard shortcuts and media keys. Keep music playing from the tray when supported by your desktop and settings, and start Spotifast with your computer, with its window or in the tray. |
+| **Desktop controls** | Use keyboard shortcuts and media keys. In the built-in player, **Previous** restarts the first song when there is no earlier song. Keep music playing from the tray when supported by your desktop and settings, and start Spotifast with your computer, with its window or in the tray. |
 | **Winamp mini player** | Use classic skins with an equalizer, playlist, and animated sound displays. |
 | **MilkDrop** | Watch music-reactive visuals in a separate window or full screen. See platform availability below. |
 
 ## Install
 
-| Platform | Installation |
-|---|---|
-| **macOS** | `brew install --cask crmne/tap/spotifast`, or [download the Mac app](https://spotifast.rocks/download/#macos). |
-| **Arch Linux** | `yay -S spotifast-bin` |
-| **Windows** | The installer or a portable ZIP, for x64 and ARM, from the [Download page](https://spotifast.rocks/download/#windows). |
-| **Debian, Ubuntu** | The [DEB package](https://spotifast.rocks/download/#debian-and-ubuntu), then `sudo apt install ./spotifast_*.deb` |
-| **Fedora** | The [RPM package](https://spotifast.rocks/download/#fedora), then `sudo dnf install ./spotifast-*.rpm` |
-| **Other Linux** | Find Flatpak, AppImage, Nix, and other options on the [Download page](https://spotifast.rocks/download/#linux). |
-| **From source** | Follow [Build from source](https://spotifast.rocks/getting-started/#build-from-source) for dependencies and commands. |
+On Linux and macOS, run:
+
+```sh
+curl -fsSL https://spotifast.rocks/install | sh
+```
+
+On Linux it adds Plenty's signed package repository and installs Spotifast,
+so it updates with your system; on a Mac it uses Homebrew. On Windows, run
+the installer from the [Download page](https://spotifast.rocks/download/#windows).
+If none of that fits, the Download page has
+[every other way to install](https://spotifast.rocks/download/#if-the-installer-doesnt-work).
 
 ## Start listening
 
@@ -101,7 +105,8 @@ Spotify lyrics without changing players.
    click **Create app**, Spotify's name for this registration, with the
    redirect URI `http://127.0.0.1:8989/login` and **Web API** ticked. It takes
    about two minutes and gives you a Client ID. Spotify requires Premium on the
-   account that registers, so a Free account can't do this step itself.
+   account that registers, so a Free account can't do this step itself and
+   needs a Client ID from someone with Premium who adds the account to theirs.
    [Getting started](https://spotifast.rocks/getting-started/#make-a-spotify-app)
    has the steps.
 2. Paste the Client ID into Spotifast and choose **Sign in with Spotify**.

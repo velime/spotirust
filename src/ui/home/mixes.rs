@@ -12,10 +12,7 @@ const HEIGHT: f32 = CARD + 52.0;
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
     let palette = app.palette;
     match app.home.made_for_you.clone() {
-        Loadable::Loaded(playlists) if !playlists.is_empty() => {
-            shelf(app, ui, "made-for-you", &playlists, true);
-        }
-        Loadable::Loaded(_) => {}
+        Loadable::Loaded(playlists) => shelf(app, ui, "made-for-you", &playlists, true),
         Loadable::Failed(error) => {
             theme::section_title(ui, &palette, &gettext(app.locale, "Made for you"));
             widgets::error_row(ui, app, &error, Some(Page::Home));
@@ -106,7 +103,8 @@ fn heading(app: &App, ui: &mut Ui, id: &str, personal: bool, count: usize) -> bo
 }
 
 fn shelf(app: &mut App, ui: &mut Ui, id: &str, playlists: &[Playlist], personal: bool) {
-    let expanded = heading(app, ui, id, personal, playlists.len());
+    let count = playlists.len() + usize::from(personal);
+    let expanded = heading(app, ui, id, personal, count);
     let gutter = (ui.clip_rect().right() - ui.max_rect().right()).clamp(PAD, 40.0);
     Frame::new()
         .outer_margin(Margin {
@@ -118,18 +116,21 @@ fn shelf(app: &mut App, ui: &mut Ui, id: &str, playlists: &[Playlist], personal:
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             if expanded {
                 ui.horizontal_wrapped(|ui| {
+                    if personal {
+                        dj_card(app, ui);
+                    }
                     for playlist in playlists {
                         card(app, ui, id, playlist);
                     }
                 });
             } else {
-                carousel(app, ui, id, playlists);
+                carousel(app, ui, id, playlists, personal);
             }
         });
     ui.add_space(24.0);
 }
 
-fn carousel(app: &mut App, ui: &mut Ui, id: &str, playlists: &[Playlist]) {
+fn carousel(app: &mut App, ui: &mut Ui, id: &str, playlists: &[Playlist], personal: bool) {
     let key = ui.make_persistent_id((id, "scroll-to"));
     let mut area = ScrollArea::horizontal()
         .auto_shrink([false, true])
@@ -139,6 +140,9 @@ fn carousel(app: &mut App, ui: &mut Ui, id: &str, playlists: &[Playlist]) {
     }
     let row = crate::autoscroll::show(ui, id, area, egui::Vec2b::new(true, false), |ui| {
         ui.horizontal(|ui| {
+            if personal {
+                dj_card(app, ui);
+            }
             for playlist in playlists {
                 card(app, ui, id, playlist);
             }
@@ -193,6 +197,51 @@ fn shelf_arrow(ui: &Ui, id: Id, app: &App, button: Rect, icon: Icon, label: &str
         label,
     )
     .clicked()
+}
+
+/// The DJ, first among what is made for the listener.
+fn dj_card(app: &mut App, ui: &mut Ui) {
+    let (rect, response) = ui.allocate_exact_size(vec2(CARD, HEIGHT), Sense::click());
+    let palette = app.palette;
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            ui.is_enabled(),
+            gettext(app.locale, "DJ"),
+        )
+    });
+    crate::autoscroll::row(ui, &response);
+    theme::focus_ring(ui, &response);
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let hovered = ui.rect_contains_pointer(rect);
+    let cover = Rect::from_min_size(rect.min + Vec2::splat(PAD), Vec2::splat(ART));
+    if hovered {
+        let fill = if palette.dark {
+            palette.text.gamma_multiply(0.38)
+        } else {
+            palette.surface_hover
+        };
+        ui.painter().rect_filled(rect, 6.0, fill);
+    }
+    let busy = app.dj.waiting || app.local.dj_speaking;
+    super::super::dj::cover(ui, cover, 6.0, busy || hovered);
+    let ink = if palette.dark {
+        palette.text.gamma_multiply(0.94)
+    } else {
+        palette.secondary
+    };
+    let caption = gettext(app.locale, "Songs picked for you, a few at a time");
+    let text = widgets::ellipsized(ui, &caption, theme::medium(14.0), ink, ART, 2);
+    let area = Rect::from_min_size(cover.left_bottom() + vec2(0.0, 12.0), vec2(ART, 42.0));
+    let pos = crate::bidi::galley_pos(area, &text);
+    ui.painter().with_clip_rect(area).galley(pos, text, ink);
+    let button = Rect::from_center_size(cover.max - Vec2::splat(32.0), Vec2::splat(48.0));
+    let play = hovered && super::super::dj::play_button(app, ui, response.id.with("play"), button);
+    if !play && response.clicked() {
+        app.actions.push(Action::Open(Page::Dj));
+    }
 }
 
 fn card(app: &mut App, ui: &mut Ui, shelf: &str, playlist: &Playlist) {

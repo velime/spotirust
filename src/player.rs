@@ -68,6 +68,8 @@ pub struct EngineConfig {
     pub local_files: Option<PathBuf>,
     /// Finds uncensored recordings, unless that is turned off.
     pub anticensor: Option<Arc<crate::anticensor::Service>>,
+    /// Where what the DJ says waits for its song.
+    pub booth: Arc<crate::dj::Booth>,
 }
 
 impl EngineConfig {
@@ -202,6 +204,8 @@ pub struct LocalState {
     pub track_sequence: u64,
     /// The song whose uncensored recording is heard instead of its original.
     pub uncensored_uri: Option<String>,
+    /// The DJ is speaking, and the song waits at its start.
+    pub dj_speaking: bool,
     /// Another play of the same track started, and its start position has
     /// not arrived yet. The track looks unchanged, so the `Playing` or
     /// `Paused` that brings the position counts as a seek for media
@@ -235,6 +239,9 @@ impl LocalState {
 
     /// The position now, interpolated from the last report while playing.
     pub fn position_now(&self) -> u32 {
+        if self.dj_speaking {
+            return 0;
+        }
         match (self.playback, self.position_at) {
             (Playback::Playing, Some(at)) => {
                 let elapsed = at.elapsed().as_millis() as u32;
@@ -564,6 +571,7 @@ pub struct Engine {
     /// session left it, until something is loaded through this one.
     carrying: std::sync::atomic::AtomicBool,
     watch: Arc<Mutex<Watch>>,
+    booth: Arc<crate::dj::Booth>,
     notify: Notify,
 }
 
@@ -700,6 +708,7 @@ impl Engine {
             audio,
             carrying: std::sync::atomic::AtomicBool::new(carrying),
             watch,
+            booth: Arc::clone(&config.booth),
             notify: held_notify,
         })
     }
@@ -745,9 +754,10 @@ impl Engine {
         }));
         let audio = AudioControl::new(config.buffer_ms);
         let swap_events = crate::anticensor::swap::Events::default();
+        let talk_events = crate::anticensor::swap::Events::default();
         let (sink_builder, volume) = sink_builder(
             config,
-            Arc::clone(&swap_events),
+            [Arc::clone(&swap_events), Arc::clone(&talk_events)],
             Arc::clone(&state),
             Arc::clone(notify),
             &mixer,
@@ -758,6 +768,7 @@ impl Engine {
         if config.anticensor.is_some() {
             *lock(&swap_events) = Some(player.get_player_event_channel());
         }
+        *lock(&talk_events) = Some(player.get_player_event_channel());
         let events = player.get_player_event_channel();
         let watch = Arc::default();
         tokio::spawn(run_events(
@@ -767,6 +778,7 @@ impl Engine {
             Arc::clone(&audio),
             Arc::clone(&watch),
             config.anticensor.clone(),
+            Arc::clone(&config.booth),
         ));
         Ok(KeptPlayer {
             player,
@@ -1024,6 +1036,18 @@ impl Engine {
     }
 
     pub fn command(&self, command: PlayerCommand) -> Result<()> {
+        if matches!(
+            command,
+            PlayerCommand::Toggle
+                | PlayerCommand::Next
+                | PlayerCommand::Previous
+                | PlayerCommand::Seek(_)
+                | PlayerCommand::Load(_)
+                | PlayerCommand::Transfer
+        ) {
+            // The player hears nothing while the DJ has the floor.
+            self.booth.hush();
+        }
         if matches!(command, PlayerCommand::Load(_) | PlayerCommand::Transfer) {
             // Something else chosen replaces the song a dropped session left.
             self.stop_carrying();
@@ -1176,7 +1200,7 @@ type SinkAndVolume = (
 
 fn sink_builder(
     config: &EngineConfig,
-    swap_events: crate::anticensor::swap::Events,
+    [swap_events, talk_events]: [crate::anticensor::swap::Events; 2],
     state: Arc<Mutex<LocalState>>,
     notify: Notify,
     mixer: &Arc<dyn Mixer>,
@@ -1195,6 +1219,24 @@ fn sink_builder(
             let snapshot = {
                 let mut current = lock(&state);
                 current.uncensored_uri = uri.map(str::to_owned);
+                current.clone()
+            };
+            notify(EngineEvent::State(snapshot));
+        }
+    };
+    let (booth, level) = (Arc::clone(&config.booth), config.normalisation);
+    let talking = {
+        let (state, notify) = (Arc::clone(&state), Arc::clone(&notify));
+        move |speaking: bool| {
+            let snapshot = {
+                let mut current = lock(&state);
+                current.dj_speaking = speaking;
+                if !speaking {
+                    // The song starts now, whatever the clock said meanwhile.
+                    current.position_ms = 0;
+                    current.position_at =
+                        (current.playback == Playback::Playing).then(Instant::now);
+                }
                 current.clone()
             };
             notify(EngineEvent::State(snapshot));
@@ -1233,15 +1275,23 @@ fn sink_builder(
                 eq,
                 Arc::clone(&normalisation),
             )) as Box<dyn Sink>;
+            // Inside AntiCensor's, which would take a line for the song.
+            let talking = Box::new(crate::dj::voice::Talking::new(
+                tapped,
+                talk_events,
+                booth,
+                level,
+                Box::new(talking),
+            )) as Box<dyn Sink>;
             match anticensor {
                 Some(service) => Box::new(crate::anticensor::swap::Swapping::new(
-                    tapped,
+                    talking,
                     swap_events,
                     service,
                     normalisation,
                     Box::new(told),
                 )),
-                None => tapped,
+                None => talking,
             }
         }),
         Box::new(NoOpVolume),
@@ -1281,6 +1331,7 @@ async fn run_events(
     audio: Arc<AudioControl>,
     watch: Arc<Mutex<Watch>>,
     anticensor: Option<Arc<crate::anticensor::Service>>,
+    booth: Arc<crate::dj::Booth>,
 ) {
     let mut play_request_id = None;
     loop {
@@ -1296,6 +1347,7 @@ async fn run_events(
                 let excused = {
                     let watch = lock(&watch);
                     audio.output_busy()
+                        || booth.speaking()
                         || watch
                             .session
                             .as_ref()
@@ -2580,6 +2632,7 @@ mod tests {
             proxy: crate::settings::ProxyConfig::Off,
             local_files: None,
             anticensor: None,
+            booth: Arc::default(),
         };
         let id = config.device_id();
         assert_eq!(id.len(), 40);
@@ -2962,6 +3015,7 @@ mod tests {
             AudioControl::new(200),
             Arc::clone(&watch),
             None,
+            Arc::default(),
         ));
         let send = |event| sender.send(event).unwrap();
         send(PlayerEvent::PlayRequestIdChanged { play_request_id: 1 });

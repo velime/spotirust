@@ -70,6 +70,14 @@ Spotifast uses separate credentials for Web API access and local playback:
    private response can change without notice. Radio pages come only from
    this session: the Web API has no stations. Opening one resolves the
    station and reads its songs' details in one batched request.
+   Spotify's DJ comes from this session too: starting it reads its playlist's
+   context, the session that names, and one page of songs, and each later set
+   is one more page. Only `lexicon-session-provider` addresses in an answer
+   are followed. Each line it says is one request to Spotify's `client-tts`
+   service with the session's Login5 bearer and client token; the answer is
+   the address of an MP3, which is fetched without them, up to 4 MB, and kept
+   only in memory. Requests name the interface language. Without a DJ session,
+   sets are put together on this computer and use stations as radio pages do.
    Play counts on album pages and an artist's popular songs come from the
    same Pathfinder queries Spotify's own album and artist pages make, with the
    session's token and an already verified Web API grant. Albums are read once

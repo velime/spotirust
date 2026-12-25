@@ -5175,3 +5175,47 @@ msgstr "Вс"
 
 msgid "Verified Artist"
 msgstr "Подтверждённый исполнитель"
+
+msgid "DJ"
+msgstr "DJ"
+
+msgid "Something else"
+msgstr "Сменить подборку"
+
+msgid "Something else from the DJ"
+msgstr "Другая подборка от DJ"
+
+msgid "Songs picked for you, a few at a time"
+msgstr "Музыка для тебя, по несколько песен за раз"
+
+msgid "Picking your first songs…"
+msgstr "Подбираю первые песни…"
+
+msgid "Songs picked for you, a few at a time. Press DJ whenever you want something else."
+msgstr "Музыка для тебя, по несколько песен за раз. Захочется другого, нажми DJ."
+
+msgid "From Spotify's DJ"
+msgstr "От DJ Spotify"
+
+msgid "Put together on this computer from what you play and like"
+msgstr "Собрано на этом компьютере из того, что ты слушаешь и лайкаешь"
+
+msgid "What you keep coming back to these weeks."
+msgstr "То, к чему ты возвращаешься в последние недели."
+
+msgid "You liked these once and have not played them for a while."
+msgstr "Когда-то ты лайкнул эти песни и давно их не включал."
+
+msgid "What you usually play at this time of day."
+msgstr "То, что ты обычно слушаешь в это время."
+
+#, rust-format
+msgid "Songs that go with {artist}."
+msgstr "Песни, которые подходят к {artist}."
+
+#, rust-format
+msgid "New to you, and close to “{track}”."
+msgstr "Новое для тебя, похоже на «{track}»."
+
+msgid "The DJ has nothing to go by yet. Play or like some songs first."
+msgstr "DJ пока не на что опереться. Сначала послушай или лайкни несколько песен."

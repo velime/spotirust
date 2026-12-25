@@ -989,6 +989,13 @@ pub enum Command {
         seed: String,
         generation: u64,
     },
+    /// Something for the DJ, once the streaming session is ready.
+    Dj(crate::dj::Ask),
+    /// Internal: the DJ's answer, for the session it was asked in.
+    DjAnswered {
+        session_generation: u64,
+        answer: crate::dj::Answer,
+    },
     SetPrereleaseSaved {
         uri: String,
         saved: bool,
@@ -1234,6 +1241,7 @@ pub enum Event {
         generation: u64,
         result: Result<Vec<crate::api::models::Track>, String>,
     },
+    Dj(crate::dj::Answer),
     Prerelease {
         uri: String,
         generation: u64,
@@ -1330,6 +1338,8 @@ pub struct Backend {
     home_episode_requests: std::sync::Mutex<Vec<(Vec<String>, u64)>>,
     #[cfg(test)]
     library_cache_stores: std::sync::Mutex<Vec<crate::account_cache::Cache<Vec<Playlist>>>>,
+    #[cfg(test)]
+    dj_asks: std::sync::Mutex<Vec<crate::dj::What>>,
     #[cfg(test)]
     playlist_row_removals: std::sync::Mutex<Vec<(String, Vec<session_reads::RemovedRow>)>>,
     #[cfg(test)]
@@ -1436,6 +1446,8 @@ impl Backend {
             #[cfg(test)]
             library_cache_stores: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
+            dj_asks: Default::default(),
+            #[cfg(test)]
             playlist_row_removals: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             playlist_cache_loads: std::sync::Mutex::new(Vec::new()),
@@ -1458,7 +1470,17 @@ impl Backend {
         self.offline = offline;
     }
 
+    /// What the DJ asked for, since the last time this was read.
+    #[cfg(test)]
+    pub(crate) fn take_dj_asks(&self) -> Vec<crate::dj::What> {
+        std::mem::take(&mut self.dj_asks.lock().unwrap())
+    }
+
     pub fn send(&self, command: Command) {
+        #[cfg(test)]
+        if let Command::Dj(ask) = &command {
+            self.dj_asks.lock().unwrap().push(ask.what.clone());
+        }
         #[cfg(test)]
         if let Command::StoreLibraryCache(cache) = &command {
             self.library_cache_stores
@@ -2048,6 +2070,8 @@ struct Worker {
     playlist_header_lookup: PlaylistHeaderLookup,
     /// Radios asked for before the streaming session was ready, by seed.
     radio_waiting: BTreeMap<String, u64>,
+    /// What the DJ needs, asked before the streaming session was ready.
+    dj_waiting: Vec<crate::dj::Ask>,
     prerelease_waiting: Option<(String, u64)>,
     /// True while a playback grant or engine connection is in flight, so a
     /// second attempt does not pile up.
@@ -2253,6 +2277,7 @@ impl Worker {
             audiobook_lookup: BTreeSet::new(),
             playlist_header_lookup: PlaylistHeaderLookup::default(),
             radio_waiting: BTreeMap::new(),
+            dj_waiting: Vec::new(),
             prerelease_waiting: None,
             engine_busy: false,
             audio_cache_clearing: false,
@@ -3201,6 +3226,18 @@ impl Worker {
                     self.radio_waiting.insert(seed, generation);
                     self.start_radio();
                 }
+                Command::Dj(ask) => {
+                    self.dj_waiting.push(ask);
+                    self.start_dj();
+                }
+                Command::DjAnswered {
+                    session_generation,
+                    answer,
+                } => {
+                    if self.signed_in && session_generation == *self.session.borrow() {
+                        self.emit(Event::Dj(answer));
+                    }
+                }
                 Command::RadioResolved {
                     session_generation,
                     seed,
@@ -3806,6 +3843,7 @@ impl Worker {
         self.audiobook_lookup.clear();
         self.playlist_header_lookup.clear_engine_work();
         self.radio_waiting.clear();
+        self.dj_waiting.clear();
         self.prerelease_waiting = None;
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
@@ -4464,6 +4502,7 @@ impl Worker {
                 self.start_audiobook_lookup();
                 self.start_playlist_header_lookup();
                 self.start_radio();
+                self.start_dj();
                 self.start_prerelease();
             }
             None => {
@@ -4934,6 +4973,33 @@ impl Worker {
                     seed,
                     generation,
                     result,
+                });
+            });
+        }
+    }
+
+    /// Answers what the DJ waits for once the streaming session is ready.
+    fn start_dj(&mut self) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let session_generation = *self.session.borrow();
+        let http = crate::http::build_collection_client(&self.engine_config.proxy);
+        for ask in std::mem::take(&mut self.dj_waiting) {
+            let engine = Arc::clone(&engine);
+            let commands = self.commands.clone();
+            let booth = Arc::clone(&self.engine_config.booth);
+            let http = http.clone();
+            tokio::spawn(async move {
+                let Some(what) = answer_dj(engine.session(), http, &booth, ask.what).await else {
+                    return;
+                };
+                let _ = commands.send(Command::DjAnswered {
+                    session_generation,
+                    answer: crate::dj::Answer {
+                        generation: ask.generation,
+                        what,
+                    },
                 });
             });
         }
@@ -5795,9 +5861,72 @@ fn observe_playlists(api: &ApiGateway, response: &ApiResponse) {
     }
 }
 
+/// Does one thing for the DJ. A spoken line goes to `booth` and answers
+/// nothing: a song whose line is late or missing plays without it.
+async fn answer_dj(
+    session: &librespot_core::Session,
+    http: Result<reqwest::Client, String>,
+    booth: &crate::dj::Booth,
+    what: crate::dj::What,
+) -> Option<crate::dj::Answered> {
+    use crate::dj::{Answered, Cue, Line, What, session as spotify, voice::Clip};
+    let speak = async |uri: &str, cue: Cue, line: &Line| {
+        let http = match &http {
+            Ok(http) => http,
+            Err(error) => return log::warn!("the DJ says nothing: {error}"),
+        };
+        let spoken =
+            tokio::time::timeout(spotify::SPEAK_TIMEOUT, spotify::speak(session, http, line));
+        let clip = match spoken.await {
+            Ok(Ok(sound)) => Clip::new(sound, line),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(anyhow::anyhow!("Spotify took too long to speak")),
+        };
+        match clip {
+            Ok(clip) => booth.put(uri, cue, clip),
+            Err(error) => log::warn!("a line of the DJ is left out: {error:#}"),
+        }
+    };
+    let page = match what {
+        What::Speak { uri, cue, line } => {
+            speak(&uri, cue, &line).await;
+            return None;
+        }
+        What::Station { seed } => {
+            let station = crate::util::station_uri(&seed)?;
+            let songs = session_reads::station(session, &station);
+            return Some(Answered::Station(
+                match tokio::time::timeout(RADIO_TIMEOUT, songs).await {
+                    Ok(songs) => songs.map_err(|error| format!("{error:#}")),
+                    Err(_) => Err("Spotify took too long to answer".into()),
+                },
+            ));
+        }
+        What::Open { language } => {
+            tokio::time::timeout(RADIO_TIMEOUT, spotify::open(session, &language)).await
+        }
+        What::More { url, language } => {
+            tokio::time::timeout(RADIO_TIMEOUT, spotify::more(session, &url, &language)).await
+        }
+    };
+    let page = match page {
+        Ok(page) => page.map_err(|error| format!("{error:#}")),
+        Err(_) => Err("Spotify took too long to answer".into()),
+    };
+    // The set waits for the words before its first song.
+    if let Ok(page) = &page
+        && let Some(first) = page.picks.first()
+        && let Some((cue, line)) = first.opening(false)
+    {
+        speak(&first.track.uri, cue, line).await;
+    }
+    Some(Answered::Page(page))
+}
+
 const SHARED_MADE_FOR_YOU_TERMS: [&str; 4] =
     ["Discover Weekly", "Release Radar", "Daily Mix", "daylist"];
-const UNSUPPORTED_DJ_URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+/// Home has a card of its own for the DJ (`crate::dj`).
+const DJ_URI: &str = crate::dj::session::PLAYLIST;
 
 /// Search is an approximation, used only when Spotify's personalized Home
 /// section cannot be read.
@@ -5993,9 +6122,7 @@ fn shared_made_for_you_match(playlist: &Playlist, term: &str) -> bool {
             && name.strip_prefix("Daily Mix ").is_some_and(|number| {
                 !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
             }));
-    matches_name
-        && playlist.uri != UNSUPPORTED_DJ_URI
-        && playlist.owner.id.as_deref() == Some("spotify")
+    matches_name && playlist.uri != DJ_URI && playlist.owner.id.as_deref() == Some("spotify")
 }
 
 /// Searches through the shared app only when the playback-session read fails.
@@ -11040,7 +11167,7 @@ mod tests {
         playlist.owner.id = None;
         assert!(!shared_made_for_you_match(&playlist, "Daily Mix"));
         playlist.owner.id = Some("spotify".into());
-        playlist.uri = UNSUPPORTED_DJ_URI.into();
+        playlist.uri = DJ_URI.into();
         assert!(!shared_made_for_you_match(&playlist, "Daily Mix"));
     }
 

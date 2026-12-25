@@ -6,6 +6,7 @@ pub mod artist;
 pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
+pub(crate) mod dj;
 pub mod downloads;
 pub mod equalizer;
 pub(crate) mod friends;
@@ -341,6 +342,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                     | Page::Queue
                     | Page::Downloads
                     | Page::Stats
+                    | Page::Dj
             );
             // The wash belongs to the page's hero, so it scrolls away with
             // it. The page's offset is known once it has been laid out, so
@@ -418,6 +420,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Queue => queue::page(app, ui),
                                 Page::Downloads => downloads::page(app, ui),
                                 Page::Stats => listening_stats::page(app, ui),
+                                Page::Dj => dj::page(app, ui),
                                 Page::Settings => settings::show(app, ui),
                             }
                         });

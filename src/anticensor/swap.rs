@@ -440,7 +440,7 @@ impl Sink for Swapping {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::tests::{Folder, has};
     use super::*;
     use librespot_core::SpotifyUri;
@@ -478,7 +478,7 @@ mod tests {
     }
 
     /// A FLAC file of `frames` rising frames, each block stored as it is.
-    fn flac(frames: usize) -> Vec<u8> {
+    pub(crate) fn flac(frames: usize) -> Vec<u8> {
         const BLOCK: usize = 4096;
         let mut out = b"fLaC\x80\x00\x00\x22".to_vec();
         out.extend((BLOCK as u16).to_be_bytes());

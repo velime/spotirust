@@ -1043,6 +1043,22 @@ pub async fn station(session: &Session, station: &str) -> anyhow::Result<Vec<Tra
     Ok(resolved_station(&uris, &found))
 }
 
+/// The details of `uris`, in their order, without those Spotify has none for.
+pub async fn songs(session: &Session, uris: &[String]) -> anyhow::Result<Vec<Track>> {
+    let named: Vec<SpotifyUri> = uris
+        .iter()
+        .filter_map(|uri| SpotifyUri::from_uri(uri).ok())
+        .collect();
+    let tolerated: BTreeSet<String> = uris.iter().cloned().collect();
+    let found = metadata_tolerating(session, named.iter(), &tolerated)
+        .await
+        .map_err(|failure| match failure {
+            Failure::Definitive(error) => anyhow::anyhow!("{error}"),
+            Failure::Retry(error) => error,
+        })?;
+    Ok(resolved_station(&named, &found))
+}
+
 /// The station's songs, with its song seed first, or an error when Spotify
 /// resolved no songs at all.
 fn station_uris(

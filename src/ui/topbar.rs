@@ -165,6 +165,7 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
                     gettext(locale, "Keyboard shortcuts"),
                     Action::ShowDialog(crate::model::Dialog::Shortcuts),
                 ),
+                (Icon::Radio, gettext(locale, "DJ"), Action::Open(Page::Dj)),
                 (
                     Icon::Download,
                     gettext(locale, "Downloads"),

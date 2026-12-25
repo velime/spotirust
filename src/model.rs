@@ -130,6 +130,8 @@ pub enum Page {
     Downloads,
     /// What was listened to and for how long.
     Stats,
+    /// The DJ and the set it plays.
+    Dj,
     Settings,
 }
 
@@ -153,6 +155,7 @@ impl Page {
             Page::Queue => "queue".into(),
             Page::Downloads => "downloads".into(),
             Page::Stats => "stats".into(),
+            Page::Dj => "dj".into(),
             Page::Settings => "settings".into(),
         }
     }
@@ -171,6 +174,7 @@ impl Page {
             "queue" => Page::Queue,
             "downloads" => Page::Downloads,
             "stats" => Page::Stats,
+            "dj" => Page::Dj,
             "settings" => Page::Settings,
             other => {
                 let (kind, id) = other.split_once(':')?;
@@ -1331,6 +1335,10 @@ pub enum Action {
     SaveQueueAsPlaylist,
     /// Save a radio page's songs to a new playlist, by the seed's URI.
     SaveRadio(String),
+    /// Starts the DJ, or resumes it.
+    StartDj,
+    /// The DJ button: another set at once.
+    NextDjSet,
     /// Hide a song in one of Spotify's playlists, or show it again (#779).
     SetHiddenInPlaylist {
         playlist_uri: String,

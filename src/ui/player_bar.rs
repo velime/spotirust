@@ -210,7 +210,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         72.0
     } else {
         44.0
-    };
+    } + if app.dj_active() { 36.0 } else { 0.0 };
     let text_width = (region.right() - text_left - buttons_width).max(1.0);
     // The one sign of an uncensored recording: a dot after the title, which
     // a long title makes room for.
@@ -362,6 +362,10 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 gettext(app.locale, "Save to Liked Songs"),
             )
         };
+        if app.dj_active() {
+            let at = pos2(button_x + 36.0, cy);
+            super::dj::button(app, ui, Rect::from_center_size(at, Vec2::splat(32.0)));
+        }
         let response = theme::icon_button_in_cell(
             ui,
             ui.scope_id().with("player-save"),

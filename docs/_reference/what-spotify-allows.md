@@ -144,6 +144,13 @@ clients. Spotifast uses its session for:
 - **Radio and autoplay** through Spotify's context resolver: stations seeded
   by a song, playlist, album, or artist. Each resolution is a fresh mix of 50
   songs, so a radio page plays the songs it shows rather than asking again.
+- **Spotify's DJ.** Its playlist holds no songs but names a session that does
+  (`lexicon-session-provider`), a page at a time, with the script of each line
+  the DJ says. Spotify's `client-tts` service speaks a script. librespot does
+  neither yet ([issue #1604](https://github.com/librespot-org/librespot/issues/1604),
+  [pull request #1797](https://github.com/librespot-org/librespot/pull/1797)),
+  so Spotifast asks over the same session itself. Accounts and countries
+  without the DJ get no session.
 - **Audiobook detection** for saved shows, which the Web API lists as podcasts.
 - **Play counts** on album pages and an artist's popular songs, from the
   Pathfinder queries Spotify's own pages make. The Web API has none. When
@@ -253,9 +260,9 @@ The Web API and librespot do not provide these features:
   generates these for its own clients. Spotifast only has plain shuffle.
   A Blend that a Spotify app already made opens like any playlist, with
   who added each song, but Spotifast cannot start or manage one.
-- **Spotify DJ.** Its special playlist context does not expose playable tracks
-  to librespot, so Spotifast leaves its card out of Made for you. See
-  [librespot issue #1604](https://github.com/librespot-org/librespot/issues/1604).
+- **Asking Spotify's DJ for something by voice or text.** Spotify's apps refuse
+  to pass a request on to a device like this one. The DJ itself plays; see
+  above.
 - **Lossless through librespot.** librespot does not receive lossless streams.
   The optional [Soloist player](/soloist/) uses Spotify's own implementation.
   Its API does not report the delivered format or expose raw audio for

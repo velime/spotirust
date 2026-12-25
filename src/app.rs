@@ -696,6 +696,7 @@ pub struct App {
     pub log: crate::stats::Log,
     /// Genres and portraits of the artists in the log.
     pub known_artists: crate::stats::artists::Known,
+    pub dj: dj::Dj,
     pub stats_view: crate::stats::report::View,
     /// The song being heard and for how long.
     listening: Option<Listening>,
@@ -1297,6 +1298,7 @@ impl App {
             std::sync::Arc::clone(&tap),
             std::sync::Arc::clone(&eq),
         );
+        let booth = std::sync::Arc::clone(&engine_config.booth);
         let backend = Backend::spawn(
             dirs.clone(),
             engine_config,
@@ -1366,7 +1368,7 @@ impl App {
             .filter(|page| {
                 !matches!(
                     page,
-                    Page::Settings | Page::Queue | Page::Downloads | Page::Stats
+                    Page::Settings | Page::Queue | Page::Downloads | Page::Stats | Page::Dj
                 )
             })
             .unwrap_or(Page::Home);
@@ -1511,6 +1513,7 @@ impl App {
             files: fastframe_file::Writer::new(),
             log: crate::stats::Log::new(listening_dir),
             known_artists: Default::default(),
+            dj: dj::Dj::new(booth),
             stats_view: Default::default(),
             listening: None,
             recents: crate::model::CursorList::default(),
@@ -3458,6 +3461,7 @@ impl App {
                     generation,
                     result,
                 } => self.receive_radio(&seed, generation, result),
+                Event::Dj(answer) => self.receive_dj(answer),
                 Event::Prerelease {
                     uri,
                     generation,
@@ -4117,7 +4121,7 @@ impl App {
                     self.load_recents(false);
                 }
             }
-            Page::Downloads | Page::Settings => {}
+            Page::Downloads | Page::Settings | Page::Dj => {}
         }
     }
 
@@ -4125,6 +4129,7 @@ impl App {
     fn reset_data(&mut self) {
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
+        self.dj.reset();
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
         self.local_transfer_sequence = None;
@@ -4353,12 +4358,16 @@ impl App {
                 }
             }
         }
-        if let Some(seed) = autoplay_seed(
+        let dj = self.dj_active();
+        let ended = autoplay_seed(
             self.local_list.as_deref(),
-            self.settings.autoplay,
+            self.settings.autoplay || dj,
             &self.local,
             &state,
-        ) {
+        );
+        if dj && ended.is_some() {
+            self.continue_dj();
+        } else if let Some(seed) = ended {
             log::info!("the list ended; playing what Spotify follows {seed} with");
             self.local_list = None;
             self.backend.player(PlayerCommand::Load(LoadSpec {
@@ -4462,6 +4471,12 @@ impl App {
             return Some(PlayingFrom {
                 name: gettext(self.locale, "Liked Songs").into_owned(),
                 page: Some(Page::LikedSongs),
+            });
+        }
+        if context == crate::dj::CONTEXT {
+            return Some(PlayingFrom {
+                name: gettext(self.locale, "DJ").into_owned(),
+                page: Some(Page::Dj),
             });
         }
         if context.starts_with("spotify:station:") {
@@ -4746,6 +4761,9 @@ impl App {
         }
         // A new track is a new resume point.
         self.session_dirty = true;
+        if now.local {
+            self.follow_dj(&now.uri);
+        }
         let queue_already_updated =
             self.queue_start_pending.take().as_ref() == Some(&self.target());
         let repeating = same_uri && new_occurrence && now.repeat == RepeatMode::Track;
@@ -6973,8 +6991,7 @@ impl App {
                 })
             });
             if let Some(mut playlists) = playlists {
-                playlists
-                    .retain(|playlist| playlist.uri != crate::made_for_you::UNSUPPORTED_DJ_URI);
+                playlists.retain(|playlist| playlist.uri != crate::made_for_you::DJ_URI);
                 home.made_for_you = Loadable::Loaded(playlists);
                 home.made_for_you_personalized = personalized;
             }
@@ -7221,7 +7238,7 @@ impl App {
                     self.load_recents(false);
                 }
             }
-            Page::Downloads => {}
+            Page::Downloads | Page::Dj => {}
             Page::Settings => self.refresh_autostart(),
         }
     }
@@ -13763,6 +13780,7 @@ impl App {
             Action::Next if self.resume_only() => {
                 self.step_resume(true);
             }
+            Action::Next if self.dj_at_end() => self.next_dj_set(),
             Action::Next => {
                 self.resume_load = None;
                 // Move the queue head to the playing row immediately. Do not
@@ -14259,6 +14277,8 @@ impl App {
             Action::ClearQueue => self.clear_queue(),
             Action::SaveQueueAsPlaylist => self.save_queue_as_playlist(),
             Action::SaveRadio(seed) => self.save_radio(&seed),
+            Action::StartDj => self.start_dj(),
+            Action::NextDjSet => self.next_dj_set(),
             Action::SetHiddenInPlaylist {
                 playlist_uri,
                 track_uri,
@@ -14772,13 +14792,14 @@ impl App {
             }
             Action::RestartEngine => {
                 self.save_settings();
-                let config = engine_config(
+                let mut config = engine_config(
                     &self.dirs,
                     &self.settings,
                     self.applied_proxy.clone(),
                     std::sync::Arc::clone(&self.winamp.tap),
                     std::sync::Arc::clone(&self.winamp.eq),
                 );
+                config.booth = std::sync::Arc::clone(&self.dj.booth);
                 self.backend.send(Command::RestartEngine(config));
                 if self.local_ready {
                     self.toast(gettext(self.locale, "Restarting local playback"));
@@ -16604,6 +16625,7 @@ pub fn engine_config(
         anticensor: settings
             .anticensor
             .then(|| crate::anticensor::Service::new(dirs.anticensor_dir())),
+        booth: Default::default(),
     }
 }
 
@@ -17003,6 +17025,7 @@ fn cover_error(locale: Locale, error: &crate::api::client::ApiError) -> String {
     }
 }
 
+mod dj;
 mod radio;
 
 /// A list read before the playback session is up may come from a personal
@@ -30370,7 +30393,7 @@ mod tests {
         );
     }
 
-    fn headless_app() -> App {
+    pub(super) fn headless_app() -> App {
         let root =
             std::env::temp_dir().join(format!("spotifast-volume-test-{}", std::process::id()));
         let dirs = AppDirs {

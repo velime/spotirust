@@ -1138,6 +1138,34 @@ fn sample_downloads(app: &mut App) {
     }
 }
 
+/// The DJ in the middle of its first set, or still choosing it.
+#[cfg(any(test, feature = "demo"))]
+fn sample_dj(app: &mut App, surface: &str) {
+    use crate::dj::{Cue, Line, Pick, own::Theme};
+    app.dj.own = surface == "dj-own";
+    app.dj.waiting = surface == "dj-waiting";
+    if app.dj.waiting {
+        return;
+    }
+    let songs = app.home.top_tracks.get().cloned().unwrap_or_default();
+    app.dj.set.picks = songs.into_iter().take(5).map(Pick::plain).collect();
+    if app.dj.own {
+        app.dj.set.theme = Some(Theme::Lately);
+    } else if let Some(first) = app.dj.set.picks.first_mut() {
+        first.lines.insert(
+            Cue::Intro,
+            Line {
+                ssml: "<speak>Hey, it's your DJ. First up, a few songs you have been playing a \
+                       lot lately.</speak>"
+                    .into(),
+                ..Line::default()
+            },
+        );
+    }
+    app.dj.revision += 1;
+    app.play_as_dj();
+}
+
 /// Two weeks of listening to the sample songs, the first of them the most.
 fn sample_listening(app: &mut App) {
     let songs = app.home.top_tracks.get().cloned().unwrap_or_default();
@@ -1582,6 +1610,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     result: Ok(overview),
                 }]);
                 app.offline = offline;
+            }
+            "dj" | "dj-own" | "dj-waiting" => {
+                app.open(Page::Dj);
+                sample_dj(app, surface);
             }
             "stats" | "stats-songs" | "stats-artists" | "stats-albums" | "stats-genres"
             | "stats-history" | "stats-empty" => {
@@ -6662,6 +6694,61 @@ mod tests {
             let text = view_frame(&ctx, &mut app, vec![], view);
             assert!(says(&text, words), "{tab:?}: {text:?}");
         }
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_dj_is_at_hand_on_home_in_search_and_on_its_page() {
+        let (ctx, mut app) = accessible_app("dj-page");
+        let click_on = |app: &mut App, text: &[(String, egui::Rect)], words: &str, view| {
+            app.actions.clear();
+            let at = sidebar_text(text, words).center();
+            view_frame(
+                &ctx,
+                app,
+                pointer_click(at, egui::PointerButton::Primary),
+                view,
+            );
+        };
+
+        let home = crate::ui::home::show;
+        let text = view_frame(&ctx, &mut app, vec![], home);
+        click_on(&mut app, &text, "DJ", home);
+        assert!(
+            matches!(app.actions.as_slice(), [.., Action::Open(Page::Dj)]),
+            "{:?}",
+            app.actions
+        );
+
+        let search = crate::ui::search::show;
+        app.search.committed = "dj".into();
+        let text = view_frame(&ctx, &mut app, vec![], search);
+        click_on(&mut app, &text, "DJ", search);
+        assert!(matches!(
+            app.actions.as_slice(),
+            [.., Action::Open(Page::Dj)]
+        ));
+        app.search.committed = "dj shadow".into();
+        let text = view_frame(&ctx, &mut app, vec![], search);
+        assert!(!text.iter().any(|(text, _)| text == "DJ"));
+
+        let page = crate::ui::dj::page;
+        let text = view_frame(&ctx, &mut app, vec![], page);
+        assert!(
+            text.iter()
+                .any(|(text, _)| text.contains("Press DJ whenever"))
+        );
+        assert!(!text.iter().any(|(text, _)| text == "Something else"));
+        sample_dj(&mut app, "dj");
+        let text = view_frame(&ctx, &mut app, vec![], page);
+        assert!(text.iter().any(|(text, _)| text.contains("it's your DJ")));
+        assert!(text.iter().any(|(text, _)| text == "From Spotify's DJ"));
+        click_on(&mut app, &text, "Something else", page);
+        assert!(matches!(app.actions.as_slice(), [.., Action::NextDjSet]));
+        sample_dj(&mut app, "dj-own");
+        let text = view_frame(&ctx, &mut app, vec![], page);
+        let says = |words: &str| text.iter().any(|(text, _)| text.contains(words));
+        assert!(says("keep coming back") && says("on this computer"));
         app.backend.shutdown();
     }
 

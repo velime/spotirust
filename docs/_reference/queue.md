@@ -15,6 +15,10 @@ Songs, or a radio named after the song, playlist, album, or artist it is
 based on, which opens the radio's page. The line shows only while a song is
 playing from somewhere Spotify reports.
 
+The DJ plays each set as a list, so its songs are the rows of **Next up** and
+your own still play first. **Next** on the last song of a set, with nothing
+queued, goes on with the next set.
+
 These are the rules the app follows. The queue tests in `src/app.rs`
 check every one of them.
 

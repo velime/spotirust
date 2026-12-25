@@ -54,7 +54,10 @@ Spotifast connects only to the services below.
   playback session's Login5 bearer and client token to Spotify's Pathfinder
   service, which answers with the account's feed of new releases; when it
   cannot, the Web API is asked for the followed artists and their latest
-  albums. The shelf is saved in the same Home cache.
+  albums. The shelf is saved in the same Home cache. The DJ asks Spotify for
+  its songs and has Spotify speak its lines, with the same bearer and client
+  token. Sets put together on this computer send Spotify only the artist or
+  song whose radio they use.
 - **LRCLIB.** When the lyrics panel is open and neither Spotify nor, for a
   local file, the file itself has lyrics for the song, Spotifast sends its
   artist, title, album and length to [lrclib.net](https://lrclib.net).

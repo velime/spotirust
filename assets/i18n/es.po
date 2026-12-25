@@ -5258,3 +5258,61 @@ msgstr ""
 #: src/ui/artist.rs
 msgid "Verified Artist"
 msgstr ""
+
+#: src/app.rs
+msgid "DJ"
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "Something else"
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "Something else from the DJ"
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "Songs picked for you, a few at a time"
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "Picking your first songs…"
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "Songs picked for you, a few at a time. Press DJ whenever you want something else."
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "From Spotify's DJ"
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "Put together on this computer from what you play and like"
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "What you keep coming back to these weeks."
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "You liked these once and have not played them for a while."
+msgstr ""
+
+#: src/ui/dj.rs
+msgid "What you usually play at this time of day."
+msgstr ""
+
+#: src/ui/dj.rs
+#, rust-format
+msgid "Songs that go with {artist}."
+msgstr ""
+
+#: src/ui/dj.rs
+#, rust-format
+msgid "New to you, and close to “{track}”."
+msgstr ""
+
+#: src/app/dj.rs
+msgid "The DJ has nothing to go by yet. Play or like some songs first."
+msgstr ""

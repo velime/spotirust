@@ -54,6 +54,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             return;
         }
     };
+    if app.search.filter == SearchFilter::All && super::dj::searched_for(&app.search.committed) {
+        super::dj::result(app, ui);
+    }
     if results.is_empty() && (pending || app.search.error.is_some()) {
         return;
     }

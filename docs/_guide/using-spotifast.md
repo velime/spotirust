@@ -40,8 +40,8 @@ Home grant for that playback account are available. If local playback is
 unavailable, the session read fails, or the grant check fails, the same shelf
 shows approximate matches found through a Web API playlist search, which can
 be rate-limited. If a refresh fails, cards already on screen remain available;
-**Retry** is shown when the first load fails. Spotify DJ is left out because
-Spotifast cannot play its special context.
+**Retry** is shown when the first load fails. The [DJ](#dj) has the first
+card.
 
 **Your top mixes** follows Made for you with the artist, genre and decade
 mixes Spotify builds from your listening, in Spotify's order. It comes from
@@ -839,6 +839,33 @@ after the radio with the songs on the page.
 
 Radio comes from Spotify's playback service, so it needs playback on this
 computer to be set up; the page can then play on any device.
+
+## DJ
+
+The DJ plays a few songs at a time and says what comes next. Start it from
+its card on Home, by searching for "DJ", or from the **…** menu. Its page
+shows what it says and the songs of the set.
+
+**Something else** on the page, or the **DJ** button beside the playing song,
+turns to the next set at once. The set after this one is fetched ahead, and
+follows on its own, whether or not Autoplay is on. Songs you queue yourself
+play in between as usual. The DJ turns Shuffle and Repeat off when it starts.
+Playing anything else ends it.
+
+Where your account has Spotify's DJ, the songs, the words and the voice are
+Spotify's own. The voice is heard between songs, at the level of the music.
+Pausing, skipping or seeking here cuts it short. A command from your phone
+waits until the DJ has finished its sentence. A line that takes Spotify more
+than eight seconds is left out and the song plays without it.
+
+Spotify does not offer its DJ in every country, and it needs Premium. Where
+it does not answer, Spotifast puts sets together on this computer instead and
+says so on the page: songs you played most in the last month, liked songs you
+have not played for two months, songs you play at this time of day, and
+Spotify's radio for your artists and songs. These sets have no voice.
+
+The DJ needs playback on this computer. On another device its set plays as an
+ordinary list, without the voice and without a next set.
 
 ## Play counts
 

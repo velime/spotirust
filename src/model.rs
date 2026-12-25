@@ -1663,6 +1663,9 @@ pub enum Action {
         playlist_order: Option<Vec<String>>,
     },
     SetSoloist(bool),
+    /// Plays through Soloist after the built-in player was refused a key,
+    /// going on with the song that would not play.
+    SwitchToSoloist,
     RetrySoloist,
     StartSoloistSetup,
     EnableSoloist,

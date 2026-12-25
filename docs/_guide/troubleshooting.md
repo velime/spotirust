@@ -38,7 +38,10 @@ and your library looks normal, but without the key there is nothing to turn
 into sound.
 
 This comes from Spotify, not from your computer. Other apps built on
-librespot run into it too.
+librespot run into it too. A reply attributed to Spotify, which librespot's
+maintainers [quote](https://github.com/librespot-org/librespot/issues/1649),
+says players of this kind are being phased out "for security reasons", and
+only accounts that used one within the last year keep them.
 
 ### Two different cases
 
@@ -64,6 +67,9 @@ change it either: that only speeds up library and search requests, not audio
 keys.
 
 ### What works
+
+Choose **Play with Soloist** in the banner. Spotifast switches the player and
+goes on with the song. Without a saved Soloist key it asks for one first.
 
 Since 0.15, you can choose **Settings → Spotify Soloist** to play through
 Spotify's own player on this computer. [Soloist setup](/soloist/#setup) guides

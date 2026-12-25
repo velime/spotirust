@@ -17435,6 +17435,13 @@ impl App {
                     prefs: self.soloist_prefs(),
                 });
             }
+            Action::SwitchToSoloist => {
+                self.audio_key_banner = false;
+                self.save_session();
+                // Without a saved key its own banner asks for one.
+                self.apply(Action::SetSoloist(true), ctx);
+                self.soloist_resume = true;
+            }
             Action::RetrySoloist => {
                 // Stops whatever is left first: a player that is only slow
                 // still runs, and starting it again would change nothing.
@@ -35112,6 +35119,52 @@ mod tests {
         app.handle_local(local_retry(2));
         app.handle_local(local_playing(2));
         assert!(!app.audio_key_banner);
+    }
+
+    /// The banner's way out: Soloist takes over, with the refused song.
+    #[test]
+    fn a_refused_song_goes_on_in_soloist() {
+        use crate::soloist::{Status, Update};
+        let (ctx, mut app) = listening_on_soloist("audio-key-to-soloist");
+        app.apply(Action::SetSoloist(false), &ctx);
+        app.soloist_device_id = None;
+        app.selected_device = None;
+        app.local_ready = true;
+        app.local_device_id = Some("built-in".into());
+        app.resume_context = Some("spotify:playlist:p".into());
+        app.resume_track = Some("spotify:track:refused".into());
+        app.handle_local(local_refusal(1));
+        assert!(app.audio_key_banner);
+        app.backend.take_transfer_requests();
+
+        app.apply(Action::SwitchToSoloist, &ctx);
+        assert!(app.settings.soloist_enabled && !app.audio_key_banner);
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.bind_soloist_device();
+        let transfers = app.backend.take_transfer_requests();
+        assert!(
+            matches!(transfers.as_slice(), [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"),
+            "{transfers:?}"
+        );
+        // Spotify has nothing to hand over: the song starts there afresh.
+        app.backend.take_remote_play_requests();
+        app.handle_api(ApiResponse::Transferred {
+            device_id: "own".into(),
+            result: Err(crate::api::ApiError::Status {
+                status: 502,
+                message: "nothing to hand over".into(),
+            }),
+        });
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let play = sent_play(&sent[0]);
+        assert_eq!(play.context_uri.as_deref(), Some("spotify:playlist:p"));
+        assert_eq!(play.offset_uri.as_deref(), Some("spotify:track:refused"));
+        app.backend.shutdown();
     }
 
     #[test]

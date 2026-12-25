@@ -512,6 +512,37 @@ fn slow_banner(app: &mut App, ui: &mut egui::Ui) {
 fn audio_key_banner(app: &mut App, ui: &mut egui::Ui) {
     use crate::i18n::gettext;
     let locale = app.locale;
+    let soloist = crate::soloist::install::supported() && !app.settings.soloist_enabled;
+    let mut buttons = vec![
+        (
+            gettext(locale, "Play on another device"),
+            Action::PlayOnAnotherDevice,
+        ),
+        (
+            gettext(locale, "Why?"),
+            Action::OpenUrl(AUDIO_KEY_GUIDE.into()),
+        ),
+    ];
+    if soloist {
+        buttons.insert(
+            0,
+            (
+                gettext(locale, "Play with Soloist"),
+                Action::SwitchToSoloist,
+            ),
+        );
+    }
+    let text = if soloist {
+        gettext(
+            locale,
+            "Spotify refused the key that unlocks the audio, as it does for more and more accounts. Spotifast can't fix that. Soloist, Spotify's own player, gets its keys from Spotify and plays on this computer.",
+        )
+    } else {
+        gettext(
+            locale,
+            "Spotify refused the key that unlocks the audio. Spotifast can't fix that, but it sometimes clears up on its own. You can still play on your phone or another Spotify device.",
+        )
+    };
     banner(
         app,
         ui,
@@ -519,21 +550,9 @@ fn audio_key_banner(app: &mut App, ui: &mut egui::Ui) {
             locale,
             "Spotify won't let this computer play this song right now.",
         ),
-        &gettext(
-            locale,
-            "Spotify refused the key that unlocks the audio. Spotifast can't fix that, but it sometimes clears up on its own. You can still play on your phone or another Spotify device.",
-        ),
+        &text,
         false,
-        vec![
-            (
-                gettext(locale, "Play on another device"),
-                Action::PlayOnAnotherDevice,
-            ),
-            (
-                gettext(locale, "Why?"),
-                Action::OpenUrl(AUDIO_KEY_GUIDE.into()),
-            ),
-        ],
+        buttons,
         Some(Action::CloseAudioKeyBanner),
     );
 }

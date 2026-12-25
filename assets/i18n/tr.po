@@ -4937,3 +4937,11 @@ msgstr ""
 #: src/ui/dialogs.rs
 msgid "Spotify gives its suggestions only over a connection you approve once in your browser. Your music goes on, and the player stays the same."
 msgstr ""
+
+#: src/ui/mod.rs
+msgid "Play with Soloist"
+msgstr ""
+
+#: src/ui/mod.rs
+msgid "Spotify refused the key that unlocks the audio, as it does for more and more accounts. Spotifast can't fix that. Soloist, Spotify's own player, gets its keys from Spotify and plays on this computer."
+msgstr ""

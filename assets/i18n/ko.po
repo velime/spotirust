@@ -4856,3 +4856,11 @@ msgstr ""
 #: src/app/smart_shuffle.rs
 msgid "Spotify has no suggestions for this playlist right now. Plain shuffle goes on."
 msgstr ""
+
+#: src/ui/dialogs.rs
+msgid "Allow Smart Shuffle"
+msgstr ""
+
+#: src/ui/dialogs.rs
+msgid "Spotify gives its suggestions only over a connection you approve once in your browser. Your music goes on, and the player stays the same."
+msgstr ""

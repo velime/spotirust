@@ -2551,6 +2551,19 @@ impl App {
         matches!(self.target(), Target::Remote(Some(id)) if self.soloist_device_id.as_ref() == Some(&id))
     }
 
+    /// Whether our own Soloist has a song and says nothing of where it is
+    /// from, as with a plain list of songs.
+    fn own_soloist_holds_a_list(&self) -> bool {
+        self.remote_fresh().is_some_and(|remote| {
+            let device = remote.state.device.as_ref();
+            let id = device.and_then(|device| device.id.as_ref());
+            id.is_some()
+                && id == self.soloist_device_id.as_ref()
+                && remote.state.item.is_some()
+                && remote.state.context.is_none()
+        })
+    }
+
     /// Whether our own Soloist plays: music on this computer, though it is
     /// followed as a Connect device rather than through `local`.
     fn own_soloist_plays(&self) -> bool {
@@ -2666,7 +2679,9 @@ impl App {
                         crate::link::canonical_context_uri(&context.uri) != assumed.uri
                     })
             });
-            if held || self.remote_lags_local() || (!contradicted && self.believed_playing()) {
+            // Soloist names no context for a list, playing or paused.
+            let stands = self.believed_playing() || self.own_soloist_holds_a_list();
+            if held || self.remote_lags_local() || (!contradicted && stands) {
                 return (!assumed.uri.is_empty()).then(|| assumed.uri.clone());
             }
         }
@@ -4490,6 +4505,9 @@ impl App {
                     }
                 }
                 self.replay_queued_play();
+                if became_ready {
+                    self.follow_smart_shuffle();
+                }
             }
             LocalPlayback::Unavailable => {
                 self.local_ready = false;
@@ -5507,6 +5525,19 @@ impl App {
         self.last_now_playing_uri = Some(now.uri.clone());
         if now.local {
             self.last_now_playing_sequence = self.local.track_sequence;
+        }
+        // After a restart Soloist goes on with its list, and only the last
+        // run's session still knows which playlist that is.
+        if self.assumed_context.is_none()
+            && self.resume_track.as_ref() == Some(&now.uri)
+            && self.own_soloist_holds_a_list()
+            && let Some(uri) = self.resume_context.clone()
+        {
+            self.assumed_context = Some(AssumedContext {
+                uri,
+                shuffle: None,
+                at: Instant::now(),
+            });
         }
         self.resume_context = self.playing_context_uri();
         self.resume_track = Some(now.uri.clone());
@@ -12682,7 +12713,7 @@ impl App {
         // The resume decides afresh from what is really playing.
         self.optimistic_playing = None;
         match play.request {
-            Some(request) => self.start_play(request, false),
+            Some(request) => self.start_again(request),
             None => self.toggle_play(),
         }
     }
@@ -13111,7 +13142,21 @@ impl App {
                 self.subscriber_only_notice();
                 return;
             }
-            self.start_play(request, false);
+            self.start_again(request);
+        }
+    }
+
+    /// Starts a play that was held or refused. A list of songs names no
+    /// context, but what it came from is still shown and still true.
+    fn start_again(&mut self, request: PlayRequest) {
+        let list = request.context_uri.is_none();
+        let from = self.assumed_context.as_ref().map(|from| from.uri.clone());
+        self.start_play(request, false);
+        if list
+            && let (Some(from), Some(assumed)) = (from, &mut self.assumed_context)
+            && assumed.uri.is_empty()
+        {
+            assumed.uri = from;
         }
     }
 
@@ -31902,7 +31947,7 @@ mod tests {
     }
 
     /// A listener who finished setup, with Soloist playing on this computer.
-    fn listening_on_soloist(name: &str) -> (egui::Context, App) {
+    pub(crate) fn listening_on_soloist(name: &str) -> (egui::Context, App) {
         use crate::soloist::{Status, Update};
         let ctx = egui::Context::default();
         let mut app = test_app(name);
@@ -32433,7 +32478,7 @@ mod tests {
         app.backend.shutdown();
     }
 
-    fn liked_rows(uris: &[&str]) -> Vec<SavedTrack> {
+    pub(crate) fn liked_rows(uris: &[&str]) -> Vec<SavedTrack> {
         uris.iter()
             .map(|uri| SavedTrack {
                 track: Track {
@@ -32446,7 +32491,7 @@ mod tests {
             .collect()
     }
 
-    fn sent_play(request: &ApiRequest) -> &PlayRequest {
+    pub(crate) fn sent_play(request: &ApiRequest) -> &PlayRequest {
         match request {
             ApiRequest::Remote {
                 play: Some(play), ..

@@ -239,7 +239,7 @@ does not supply lyrics through its API or replace that session's login. Without
 it, cached Spotify lyrics remain usable and LRCLIB provides the fallback.
 If these features are missing, choose **Settings → Spotify Soloist → Spotify
 access → Authorize**. This separate browser approval enables Made for you, listening
-activity and Spotify lyrics while keeping Soloist selected. The listening
+activity, Spotify lyrics and Smart Shuffle while keeping Soloist selected. The listening
 activity panel also offers this approval when its connection is missing.
 Temporary LRCLIB overloads are retried, then search is tried if the exact lookup
 is still unavailable. Previously cached lyrics remain available during an

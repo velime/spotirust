@@ -1861,6 +1861,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 crate::ui::palette::demo_query(query);
             }
             "premium" => app.dialog = Some(Dialog::PremiumNeeded),
+            "smart-shuffle-access" => app.dialog = Some(Dialog::SmartShuffleAccess),
             "edit" => {
                 app.dialog = Some(Dialog::EditPlaylist {
                     id: "pl1".into(),

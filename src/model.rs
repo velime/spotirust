@@ -1300,6 +1300,9 @@ pub enum Dialog {
     Palette,
     /// The signed-in account is not Premium, so nothing will play.
     PremiumNeeded,
+    /// Smart Shuffle was chosen, but the session its suggestions come over
+    /// has not been approved.
+    SmartShuffleAccess,
     /// Introduce personal Spotify apps to eligible listeners once.
     PersonalAppIntro,
 }

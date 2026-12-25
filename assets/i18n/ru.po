@@ -4845,3 +4845,9 @@ msgstr "Добавлено Smart Shuffle"
 
 msgid "Spotify has no suggestions for this playlist right now. Plain shuffle goes on."
 msgstr "Сейчас у Spotify нет рекомендаций к этому плейлисту. Играет обычное перемешивание."
+
+msgid "Allow Smart Shuffle"
+msgstr "Разрешите Smart Shuffle"
+
+msgid "Spotify gives its suggestions only over a connection you approve once in your browser. Your music goes on, and the player stays the same."
+msgstr "Spotify даёт рекомендации только через подключение, которое нужно один раз разрешить в браузере. Музыка продолжит играть, плеер останется прежним."

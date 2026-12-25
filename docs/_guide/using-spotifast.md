@@ -209,6 +209,9 @@ artists play plainly shuffled.
 
 The mix is made on this computer from the radios Spotify has for the playlist
 and three of its songs, so it differs from the one Spotify's app would play.
+The suggestions come over the separate connection that **Settings → Spotify
+Soloist → Spotify access** approves. Without that approval, turning Smart
+Shuffle on offers it first; Soloist stays the player.
 With Soloist, Soloist shuffles the mix itself, so the suggestions come at any
 place. On another device the button only turns shuffle on and off, and shows
 when that device plays with Smart Shuffle.

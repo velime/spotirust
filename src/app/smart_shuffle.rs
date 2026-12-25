@@ -57,17 +57,22 @@ impl SmartShuffle {
 }
 
 impl App {
-    /// Only this computer's players can be handed a mix, and only the
-    /// session can ask for suggestions.
+    /// Only this computer's players can be handed a mix.
+    fn smart_shuffle_fits_player(&self) -> bool {
+        matches!(self.target(), Target::Local) || self.targets_own_soloist()
+    }
+
+    /// Only the playback session can ask for suggestions. Soloist plays
+    /// without one until the listener approves it.
     fn smart_shuffle_possible(&self) -> bool {
-        self.local_ready && (matches!(self.target(), Target::Local) || self.targets_own_soloist())
+        self.local_ready && self.smart_shuffle_fits_player()
     }
 
     /// Whether the shuffle button leads to Smart Shuffle for `context`.
     pub fn smart_shuffle_offered(&self, context: Option<&str>) -> bool {
         self.shuffle_wanted
             && !self.smart.wanted
-            && self.smart_shuffle_possible()
+            && self.smart_shuffle_fits_player()
             && context.is_some_and(fits)
     }
 
@@ -127,6 +132,13 @@ impl App {
         if !self.shuffle_wanted {
             self.set_shuffle(true);
         }
+        if matches!(
+            self.local_playback,
+            LocalPlayback::Unavailable | LocalPlayback::Failed(_)
+        ) && !self.local_ready
+        {
+            self.dialog = Some(Dialog::SmartShuffleAccess);
+        }
         self.follow_smart_shuffle();
     }
 
@@ -162,6 +174,7 @@ impl App {
         } else {
             None
         };
+        log::info!("Smart Shuffle: asking for suggestions");
         self.smart.generation = self.smart.generation.wrapping_add(1);
         self.smart.asked = Some(context.clone());
         self.backend.send(Command::SmartShuffle(Ask {
@@ -180,6 +193,11 @@ impl App {
         };
         match answer.result {
             Ok(found) => {
+                log::info!(
+                    "Smart Shuffle: {} suggestions for {} songs",
+                    found.suggested.len(),
+                    found.songs.len()
+                );
                 for track in &found.suggested {
                     if let Some(id) = &track.id {
                         self.track_cache
@@ -310,7 +328,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::tests::headless_app;
+    use crate::app::tests::{headless_app, liked_rows, listening_on_soloist, sent_play};
     use crate::player::LocalTrack;
 
     const PLAYLIST: &str = "spotify:playlist:p";
@@ -537,5 +555,170 @@ mod tests {
         });
         assert!(!bench.app.smart_shuffle_offered(Some(PLAYLIST)));
         assert!(bench.app.smart_shuffle_shown(Some(PLAYLIST)));
+    }
+
+    /// Liked Songs of `abcd` in Soloist, which gets them as a plain list and
+    /// so names no context for them.
+    fn liked_on_soloist(name: &str) -> (egui::Context, App) {
+        let (ctx, mut app) = listening_on_soloist(name);
+        let liked = ['a', 'b', 'c', 'd'].map(uri);
+        app.library.liked.items = liked_rows(&liked.each_ref().map(String::as_str));
+        app.library.liked.loaded_once = true;
+        app.library.liked.total = Some(4);
+        app.library.liked.next_offset = None;
+        (ctx, app)
+    }
+
+    fn soloist_reports(app: &mut App, name: char, playing: bool) {
+        // The hold on what was just started is over.
+        if let Some(assumed) = &mut app.assumed_context {
+            assumed.at = Instant::now() - Duration::from_secs(60);
+        }
+        app.remote_poll_seq += 1;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(PlaybackState {
+                device: Some(Device {
+                    id: Some("own".into()),
+                    ..Default::default()
+                }),
+                is_playing: playing,
+                shuffle_state: app.shuffle_wanted,
+                progress_ms: Some(30_000),
+                item: Some(PlayableItem::Track(Track {
+                    uri: uri(name),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })),
+        });
+    }
+
+    #[test]
+    fn soloist_playing_a_list_still_plays_the_playlist_it_came_from() {
+        let liked = crate::link::liked_songs_uri("listener");
+        let (ctx, mut app) = liked_on_soloist("smart-soloist-context");
+        let row = Action::PlayFromRow {
+            context: RowContext::Context {
+                uri: liked.clone(),
+                editable_playlist: None,
+            },
+            uri: uri('b'),
+            index: 1,
+        };
+        app.apply(row, &ctx);
+        for (name, playing) in [('b', true), ('c', true), ('c', false), ('c', true)] {
+            soloist_reports(&mut app, name, playing);
+            assert_eq!(
+                app.playing_context_uri().as_ref(),
+                Some(&liked),
+                "{name} {playing}"
+            );
+        }
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_restart_remembers_what_soloist_plays_from() {
+        let liked = crate::link::liked_songs_uri("listener");
+        let (_ctx, mut app) = liked_on_soloist("smart-soloist-restart");
+        app.resume_context = Some(liked.clone());
+        app.resume_track = Some(uri('b'));
+        for name in ['b', 'c'] {
+            soloist_reports(&mut app, name, true);
+            assert_eq!(app.playing_context_uri().as_ref(), Some(&liked), "{name}");
+        }
+        app.backend.shutdown();
+    }
+
+    /// A play held while Soloist started, or sent again, is a list by then.
+    #[test]
+    fn a_held_list_still_plays_the_playlist_it_came_from() {
+        let liked = crate::link::liked_songs_uri("listener");
+        let (ctx, mut app) = liked_on_soloist("smart-soloist-held");
+        let row = Action::PlayFromRow {
+            context: RowContext::View {
+                uris: ['b', 'a'].map(uri).to_vec().into(),
+                context_uri: liked.clone(),
+                editable_playlist: None,
+            },
+            uri: uri('a'),
+            index: 1,
+        };
+        app.apply(row, &ctx);
+        let sent = app.backend.take_remote_play_requests();
+        app.queued_play = Some(sent_play(&sent[0]).clone());
+        app.replay_queued_play();
+        assert_eq!(app.playing_context_uri().as_ref(), Some(&liked));
+        // A song played on its own still is on its own.
+        app.apply(
+            Action::PlayUris {
+                uris: vec![uri('q')],
+                index: 0,
+            },
+            &ctx,
+        );
+        assert_eq!(app.playing_context_uri(), None);
+        app.backend.shutdown();
+    }
+
+    /// Soloist plays without the session the suggestions come over. The
+    /// button says so rather than doing nothing, and the mix starts once the
+    /// listener has approved it.
+    #[test]
+    fn on_soloist_the_missing_approval_is_asked_for_and_then_the_mix_starts() {
+        let liked = crate::link::liked_songs_uri("listener");
+        let (ctx, mut app) = liked_on_soloist("smart-soloist-approval");
+        assert!(!app.local_ready);
+        app.apply(Action::SetShuffle(true), &ctx);
+        let play = Action::PlayContext {
+            uri: liked.clone(),
+            offset_uri: Some(uri('b')),
+            offset_index: None,
+        };
+        app.apply(play, &ctx);
+        soloist_reports(&mut app, 'b', true);
+        assert!(app.smart_shuffle_offered(Some(&liked)));
+
+        app.apply(Action::SmartShuffle, &ctx);
+        assert!(matches!(app.dialog, Some(Dialog::SmartShuffleAccess)));
+        assert!(!app.smart_shuffle_shown(Some(&liked)), "not yet");
+        assert!(app.backend.take_smart_asks().is_empty());
+        // Left unanswered, the next press turns shuffle off as ever.
+        assert!(!app.smart_shuffle_offered(Some(&liked)));
+
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "built-in".into(),
+        });
+        assert!(app.targets_own_soloist(), "Soloist stays the player");
+        assert!(app.smart_shuffle_shown(Some(&liked)));
+        let asks = app.backend.take_smart_asks();
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].songs.as_ref().map(Vec::len), Some(4));
+
+        app.backend.take_remote_play_requests();
+        app.receive_smart_shuffle(Answer {
+            generation: asks[0].generation,
+            result: Ok(Found {
+                songs: ['a', 'b', 'c', 'd'].map(uri).to_vec(),
+                suggested: vec![Track {
+                    uri: uri('1'),
+                    ..Default::default()
+                }],
+            }),
+        });
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let play = sent_play(&sent[0]);
+        assert_eq!((&play.uris[0], play.uris.len()), (&uri('b'), 5));
+        assert!(play.position_ms >= 30_000, "the song goes on");
+        for (name, playing) in [('b', true), ('1', true), ('1', false)] {
+            soloist_reports(&mut app, name, playing);
+            assert!(app.smart_shuffle_shown(app.playing_context_uri().as_deref()));
+            assert!(app.is_suggested(&uri('1')), "{name} {playing}");
+        }
+        assert!(app.backend.take_smart_asks().is_empty(), "asked once");
+        app.backend.shutdown();
     }
 }

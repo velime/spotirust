@@ -439,7 +439,7 @@ pub fn actions_row(
             }
             let shuffle = app.playing_context_shuffle();
             // The page's own playlist, when it is the one that plays.
-            let context = app.playing_context_uri().filter(|playing| playing == uri);
+            let context = app.smart_shuffle_context().filter(|playing| playing == uri);
             let smart = app.smart_shuffle_shown(context.as_deref());
             let offers_smart = app.smart_shuffle_offered(context.as_deref());
             if theme::icon_button(

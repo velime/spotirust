@@ -68,6 +68,30 @@ impl App {
         self.local_ready && self.smart_shuffle_fits_player()
     }
 
+    /// What Smart Shuffle would add to. Soloist goes on with its list after a
+    /// restart without saying where it is from; when the song and all that is
+    /// known to follow are liked, that is Liked Songs.
+    pub fn smart_shuffle_context(&self) -> Option<String> {
+        if let Some(context) = self.playing_context_uri() {
+            return Some(context);
+        }
+        if self.assumed_context.is_some() || !self.own_soloist_holds_a_list() {
+            return None;
+        }
+        let liked = |uri: &str| {
+            let mut rows = self.library.liked.items.iter();
+            rows.any(|saved| saved.track.uri == uri)
+        };
+        let song = self.now_playing_live()?.uri;
+        let next_liked = self.queue.get().is_none_or(|queue| {
+            let mut next = queue.queue.iter().map(|item| item.uri());
+            next.all(|uri| liked(uri) || self.manual_queue.iter().any(|added| added == uri))
+        });
+        (liked(&song) && next_liked)
+            .then(|| self.user_id().map(crate::link::liked_songs_uri))
+            .flatten()
+    }
+
     /// Whether the shuffle button leads to Smart Shuffle for `context`.
     pub fn smart_shuffle_offered(&self, context: Option<&str>) -> bool {
         self.shuffle_wanted
@@ -151,7 +175,7 @@ impl App {
         {
             return;
         }
-        let Some(context) = self.playing_context_uri().filter(|context| fits(context)) else {
+        let Some(context) = self.smart_shuffle_context().filter(|context| fits(context)) else {
             return;
         };
         let is_this = |held: &Option<String>| held.as_ref() == Some(&context);
@@ -719,6 +743,39 @@ mod tests {
             assert!(app.is_suggested(&uri('1')), "{name} {playing}");
         }
         assert!(app.backend.take_smart_asks().is_empty(), "asked once");
+        app.backend.shutdown();
+    }
+
+    /// Soloist resumes the last run's list, and nothing says it was Liked
+    /// Songs. The button offers Smart Shuffle all the same.
+    #[test]
+    fn a_resumed_list_of_liked_songs_is_recognised() {
+        let liked = crate::link::liked_songs_uri("listener");
+        let (ctx, mut app) = liked_on_soloist("smart-soloist-unknown");
+        soloist_reports(&mut app, 'b', true);
+        assert_eq!(app.playing_context_uri(), None);
+        app.apply(Action::ToggleShuffle, &ctx);
+        assert_eq!(app.smart_shuffle_context().as_ref(), Some(&liked));
+        assert!(app.smart_shuffle_offered(app.smart_shuffle_context().as_deref()));
+        app.apply(Action::SmartShuffle, &ctx);
+        assert!(matches!(app.dialog, Some(Dialog::SmartShuffleAccess)));
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "built-in".into(),
+        });
+        assert_eq!(app.backend.take_smart_asks().len(), 1);
+
+        // Any other song, or one with others after it, is from elsewhere.
+        app.queue = Loadable::Loaded(crate::api::models::Queue {
+            currently_playing: None,
+            queue: vec![PlayableItem::Track(Track {
+                uri: uri('x'),
+                ..Default::default()
+            })],
+        });
+        assert_eq!(app.smart_shuffle_context(), None);
+        app.queue = Loadable::NotLoaded;
+        soloist_reports(&mut app, 'x', true);
+        assert_eq!(app.smart_shuffle_context(), None);
         app.backend.shutdown();
     }
 }

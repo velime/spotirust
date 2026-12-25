@@ -666,7 +666,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     };
     let hidden = ui.opacity() == 0.0;
 
-    let context = app.playing_context_uri();
+    let context = app.smart_shuffle_context();
     let smart = app.smart_shuffle_shown(context.as_deref());
     let offers_smart = app.smart_shuffle_offered(context.as_deref());
     let shuffle_color = if shuffle { palette.accent } else { dim };

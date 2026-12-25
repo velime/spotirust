@@ -650,6 +650,8 @@ fastframe_icons::icons! {
         SkipForwardFilled => "skip-forward-filled",
         Sliders => "sliders-vertical",
         Smartphone => lucide "smartphone",
+        SmartShuffle => "smart-shuffle",
+        SparkleFilled => "sparkle-filled",
         Speaker => "speaker",
         Square => "square",
         SquarePen => lucide "square-pen",

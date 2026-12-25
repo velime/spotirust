@@ -161,6 +161,10 @@ clients. Spotifast uses its session for:
 - **Radio and autoplay** through Spotify's context resolver: stations seeded
   by a song, playlist, album, or artist. Each resolution is a fresh mix of 50
   songs, so a radio page plays the songs it shows rather than asking again.
+- **Smart Shuffle's suggestions.** Spotify's apps mix them in inside their own
+  player, and other players are only told that the mode is on. The radios of
+  the playlist and of its songs are open to this session, so Spotifast makes a
+  mix of its own from those (`src/smart_shuffle.rs`).
 - **Spotify's DJ.** Its playlist holds no songs but names a session that does
   (`lexicon-session-provider`), a page at a time, with the script of each line
   the DJ says. Spotify's `client-tts` service speaks a script. librespot does
@@ -288,8 +292,9 @@ The Web API and librespot do not provide these features:
   support its protocol. Spotifast's pins are local and are stored in
   `settings.json`. See [issue #31](https://github.com/crmne/spotifast/issues/31).
 - **Editing playlist folders.** librespot can only read them.
-- **Smart Shuffle, Jam, Blend, and similar Spotify features.** Spotify
-  generates these for its own clients. Spotifast only has plain shuffle.
+- **Spotify's own Smart Shuffle mix, Jam, Blend, and similar features.**
+  Spotify generates these for its own clients. Spotifast's Smart Shuffle is
+  made on this computer; see above.
   A Blend that a Spotify app already made opens like any playlist, with
   who added each song, but Spotifast cannot start or manage one.
 - **Asking Spotify's DJ for something by voice or text.** Spotify's apps refuse

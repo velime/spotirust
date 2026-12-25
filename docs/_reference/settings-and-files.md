@@ -500,7 +500,7 @@ and `--demo-show` adds surfaces on top of it: a comma separated list of
 `focus`, `winamp`, `playlist`, `eq`, `eq-shade`, `compact`, `update`, `personal-app`, `slow-banner`, `audio-key-banner`,
 `collection-loading`, `album-discs`, `shuffle-selected`, `shuffle-started`, `library-list`,
 `library-list-narrow`, `library-list-wide`, `library-grid`, `library-grid-narrow`,
-`library-grid-wide`, `eq-user-presets`, `start-in-tray`, `rtl`, `player-bar-playing-pending`, `downloads`, `equalizer`,
+`library-grid-wide`, `eq-user-presets`, `start-in-tray`, `rtl`, `player-bar-playing-pending`, `downloads`, `equalizer`, `smart-shuffle`,
 `lyrics-fullscreen-view`, `lyrics-fullscreen-instrumental`, `lyrics-timing`, `signed-out`, `connecting`,
 `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`, `sign-in-shared-retired`,
 `sign-in-unknown-client`, `sign-in-not-allowed`, `shared-grant`, and `own-app`. The Library variants show the list or cover grid with
@@ -533,7 +533,8 @@ explicit `--demo-data` directory, its `config/settings.json` and
 `player-bar-playing-pending` plays a song on this computer while another play
 waits for the engine, as at launch while a restored song resumes.
 `downloads` fills the Downloads page and `equalizer` opens the equalizer over
-the player bar.
+the player bar. `smart-shuffle` plays a mix with the queue open, its
+suggestions marked.
 `lyrics-fullscreen-view` and `lyrics-fullscreen-instrumental` draw full-screen
 lyrics, with words or without, at the window's own size. `lyrics-timing` after
 either of these or `lyrics` opens the controls that shift the words.

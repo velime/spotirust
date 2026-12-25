@@ -778,6 +778,11 @@ fn duplicates_among(present: &[String], wanted: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Every row of a playlist, in its order.
+pub async fn playlist_songs(session: &Session, id: &str) -> anyhow::Result<Vec<String>> {
+    Ok(playlist_uris(session, id).await?.1)
+}
+
 /// The list's revision and every row's URI, read page by page from the
 /// same revision.
 async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, Vec<String>)> {

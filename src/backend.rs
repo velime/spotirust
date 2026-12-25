@@ -1046,6 +1046,14 @@ pub enum Command {
         seed: String,
         generation: u64,
     },
+    /// Find what Spotify suggests for a playlist, once the streaming session
+    /// is ready.
+    SmartShuffle(crate::smart_shuffle::Ask),
+    /// Internal: the suggestions, for the session they were asked in.
+    SmartShuffleFound {
+        session_generation: u64,
+        answer: crate::smart_shuffle::Answer,
+    },
     /// Something for the DJ, once the streaming session is ready.
     Dj(crate::dj::Ask),
     /// Internal: the DJ's answer, for the session it was asked in.
@@ -1317,6 +1325,7 @@ pub enum Event {
         generation: u64,
         result: Result<Vec<crate::api::models::Track>, String>,
     },
+    SmartShuffle(crate::smart_shuffle::Answer),
     Dj(crate::dj::Answer),
     Prerelease {
         uri: String,
@@ -1420,6 +1429,8 @@ pub struct Backend {
     episode_access_requests: std::sync::Mutex<Vec<Vec<String>>>,
     #[cfg(test)]
     library_cache_stores: std::sync::Mutex<Vec<crate::account_cache::Cache<Vec<Playlist>>>>,
+    #[cfg(test)]
+    smart_asks: std::sync::Mutex<Vec<crate::smart_shuffle::Ask>>,
     #[cfg(test)]
     dj_asks: std::sync::Mutex<Vec<crate::dj::What>>,
     #[cfg(test)]
@@ -1534,6 +1545,8 @@ impl Backend {
             #[cfg(test)]
             library_cache_stores: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
+            smart_asks: Default::default(),
+            #[cfg(test)]
             dj_asks: Default::default(),
             #[cfg(test)]
             playlist_row_removals: std::sync::Mutex::new(Vec::new()),
@@ -1560,11 +1573,20 @@ impl Backend {
 
     /// What the DJ asked for, since the last time this was read.
     #[cfg(test)]
+    pub(crate) fn take_smart_asks(&self) -> Vec<crate::smart_shuffle::Ask> {
+        std::mem::take(&mut self.smart_asks.lock().unwrap())
+    }
+
+    #[cfg(test)]
     pub(crate) fn take_dj_asks(&self) -> Vec<crate::dj::What> {
         std::mem::take(&mut self.dj_asks.lock().unwrap())
     }
 
     pub fn send(&self, command: Command) {
+        #[cfg(test)]
+        if let Command::SmartShuffle(ask) = &command {
+            self.smart_asks.lock().unwrap().push(ask.clone());
+        }
         #[cfg(test)]
         if let Command::Dj(ask) = &command {
             self.dj_asks.lock().unwrap().push(ask.what.clone());
@@ -2261,6 +2283,8 @@ struct Worker {
     radio_waiting: BTreeMap<String, u64>,
     /// What the DJ needs, asked before the streaming session was ready.
     dj_waiting: Vec<crate::dj::Ask>,
+    /// The playlist to find suggestions for, asked before then.
+    smart_waiting: Option<crate::smart_shuffle::Ask>,
     prerelease_waiting: VecDeque<(String, u64)>,
     prerelease_in_flight: Option<u64>,
     /// True while a playback grant or engine connection is in flight, so a
@@ -2499,6 +2523,7 @@ impl Worker {
             playlist_header_lookup: PlaylistHeaderLookup::default(),
             radio_waiting: BTreeMap::new(),
             dj_waiting: Vec::new(),
+            smart_waiting: None,
             prerelease_waiting: VecDeque::new(),
             prerelease_in_flight: None,
             engine_busy: false,
@@ -3477,6 +3502,18 @@ impl Worker {
                     self.radio_waiting.insert(seed, generation);
                     self.start_radio();
                 }
+                Command::SmartShuffle(ask) => {
+                    self.smart_waiting = Some(ask);
+                    self.start_smart_shuffle();
+                }
+                Command::SmartShuffleFound {
+                    session_generation,
+                    answer,
+                } => {
+                    if self.signed_in && session_generation == *self.session.borrow() {
+                        self.emit(Event::SmartShuffle(answer));
+                    }
+                }
                 Command::Dj(ask) => {
                     self.dj_waiting.push(ask);
                     self.start_dj();
@@ -4169,6 +4206,7 @@ impl Worker {
         self.playlist_header_lookup.clear_engine_work();
         self.radio_waiting.clear();
         self.dj_waiting.clear();
+        self.smart_waiting = None;
         self.prerelease_waiting.clear();
         self.prerelease_in_flight = None;
         self.carry_volume();
@@ -4836,6 +4874,7 @@ impl Worker {
                 self.start_episode_access_lookup();
                 self.start_playlist_header_lookup();
                 self.start_radio();
+                self.start_smart_shuffle();
                 self.start_dj();
                 self.start_prerelease();
                 self.store_soloist_settings();
@@ -5343,6 +5382,29 @@ impl Worker {
     }
 
     /// Answers what the DJ waits for once the streaming session is ready.
+    fn start_smart_shuffle(&mut self) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let Some(ask) = self.smart_waiting.take() else {
+            return;
+        };
+        let session_generation = *self.session.borrow();
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let generation = ask.generation;
+            let found = crate::smart_shuffle::find(engine.session(), ask);
+            let result = match tokio::time::timeout(RADIO_TIMEOUT, found).await {
+                Ok(found) => found.map_err(|error| format!("{error:#}")),
+                Err(_) => Err("Spotify took too long to answer".into()),
+            };
+            let _ = commands.send(Command::SmartShuffleFound {
+                session_generation,
+                answer: crate::smart_shuffle::Answer { generation, result },
+            });
+        });
+    }
+
     fn start_dj(&mut self) {
         let Some(engine) = self.engine.clone() else {
             return;

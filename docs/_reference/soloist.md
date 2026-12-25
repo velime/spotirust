@@ -401,7 +401,9 @@ that system control alone.
 
 Spotify lists capabilities such as Smart Shuffle, Jam and crossfade for its
 player. Spotifast only offers controls exposed by the documented Soloist API;
-those names alone do not establish an integration.
+those names alone do not establish an integration. The
+[Smart Shuffle](/using-spotifast/#smart-shuffle) in Spotifast is its own, and
+reaches Soloist as a list of songs.
 
 ## Credentials, privacy and terms
 

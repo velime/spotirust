@@ -4830,3 +4830,18 @@ msgstr "DJ пока не на что опереться. Сначала посл
 msgctxt "column heading"
 msgid "Artist"
 msgstr "Исполнитель"
+
+msgid "Smart Shuffle"
+msgstr "Smart Shuffle"
+
+msgid "Turn on Smart Shuffle"
+msgstr "Включить Smart Shuffle"
+
+msgid "Turn off Smart Shuffle"
+msgstr "Выключить Smart Shuffle"
+
+msgid "Added by Smart Shuffle"
+msgstr "Добавлено Smart Shuffle"
+
+msgid "Spotify has no suggestions for this playlist right now. Plain shuffle goes on."
+msgstr "Сейчас у Spotify нет рекомендаций к этому плейлисту. Играет обычное перемешивание."

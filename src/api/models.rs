@@ -831,6 +831,9 @@ pub struct PlaybackState {
     pub repeat_state: String,
     #[serde(default)]
     pub shuffle_state: bool,
+    /// Whether shuffle adds suggestions, which Spotify's own players do.
+    #[serde(default, deserialize_with = "null_default")]
+    pub smart_shuffle: bool,
     #[serde(default)]
     pub context: Option<Context>,
     #[serde(default)]

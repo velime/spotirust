@@ -40,6 +40,12 @@ While another collection plays, toggling Shuffle changes that playback's mode
 without switching to the page's collection. The queue then reflects the new
 play order.
 
+Smart Shuffle replaces what comes after the playing song with one list: the
+playlist's other songs in a new order, and a suggestion after every third.
+The song plays on, songs added by hand still come first, and Previous still
+leads back to what was heard. Turning it off puts the playlist back, going on
+from the playing song; a suggestion leads into the playlist's first song.
+
 Since 0.8.0, starting a playlist in its original order explicitly
 names its first available song from the loaded prefix. If that prefix is not
 loaded, it requests playlist position zero. A page loaded from the middle

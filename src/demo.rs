@@ -771,6 +771,7 @@ pub fn populate(app: &mut App) {
             device: Some(app.devices[1].clone()),
             repeat_state: "off".into(),
             shuffle_state: true,
+            smart_shuffle: false,
             context: Some(Context {
                 uri: playlists[1].uri.clone(),
                 kind: "playlist".into(),
@@ -1631,6 +1632,20 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     result: Ok(overview),
                 }]);
                 app.offline = offline;
+            }
+            "smart-shuffle" => {
+                play_here(app);
+                app.local.playback = crate::player::Playback::Playing;
+                app.show_queue_panel = true;
+                let queued: Vec<String> = app
+                    .queue
+                    .get()
+                    .into_iter()
+                    .flat_map(|queue| &queue.queue)
+                    .map(|item| item.uri().to_string())
+                    .collect();
+                let suggested = queued.iter().skip(3).step_by(4).cloned().collect();
+                app.play_as_smart_shuffle(queued, suggested);
             }
             "dj" | "dj-own" | "dj-waiting" => {
                 app.open(Page::Dj);
@@ -7149,6 +7164,39 @@ mod tests {
         let text = view_frame(&ctx, &mut app, vec![], page);
         let says = |words: &str| text.iter().any(|(text, _)| text.contains(words));
         assert!(says("keep coming back") && says("on this computer"));
+        app.backend.shutdown();
+    }
+
+    /// The second press on Shuffle adds suggestions, which are then marked,
+    /// and the third turns it off.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_shuffle_button_leads_to_smart_shuffle_and_out_again() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("smart-shuffle");
+        play_here(&mut app);
+        app.local.connected = true;
+        app.local.playback = crate::player::Playback::Playing;
+        app.apply(Action::SetShuffle(true), &ctx);
+        let press = |app: &mut App, label: &str| {
+            accessible_frame(&ctx, app, vec![]);
+            let tree = accessible_frame(&ctx, app, vec![]);
+            let button = accessible_node(&tree, label, Role::CheckBox);
+            let click = accessible_action(button, egui::accesskit::Action::Click, None);
+            accessible_frame(&ctx, app, vec![click]);
+        };
+        assert!(app.smart_shuffle_offered(app.playing_context_uri().as_deref()));
+        press(&mut app, "Shuffle");
+        assert!(app.smart.wanted, "a playlist plays, so it is offered");
+
+        apply_flags(&mut app, None, Some("smart-shuffle"));
+        let mut badges = 0;
+        for item in &app.queue.get().unwrap().queue {
+            badges += usize::from(app.is_suggested(item.uri()));
+        }
+        assert!(badges > 0);
+        press(&mut app, "Smart Shuffle");
+        assert!(!app.smart.wanted && !app.playing_context_shuffle());
         app.backend.shutdown();
     }
 

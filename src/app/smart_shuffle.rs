@@ -1,0 +1,541 @@
+//! Running Smart Shuffle: asking for a playlist's suggestions and putting
+//! the mix in the player without stopping the song that plays.
+
+use super::*;
+use crate::smart_shuffle::{Answer, Ask, Found, fits, is_liked, mix};
+
+#[derive(Default)]
+pub struct SmartShuffle {
+    /// Chosen by the listener, for every playlist until shuffle is turned off.
+    pub wanted: bool,
+    /// Tells the answer for this playlist from the one for the last.
+    generation: u64,
+    asked: Option<String>,
+    /// The playlist Spotify suggests nothing for.
+    refused: Option<String>,
+    found: Option<(String, Found)>,
+    /// The songs handed to the player, and which of them are suggestions.
+    list: Vec<String>,
+    suggested: HashSet<String>,
+    /// The song that plays on while the list around it is replaced. Its
+    /// second start is not another listen.
+    reloading: Option<String>,
+}
+
+impl SmartShuffle {
+    pub(super) fn new(wanted: bool) -> Self {
+        Self {
+            wanted,
+            ..Self::default()
+        }
+    }
+
+    /// Something else starts: neither the mix nor its answer is for it.
+    pub(super) fn forget(&mut self) {
+        *self = Self {
+            wanted: self.wanted,
+            generation: self.generation.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
+    /// The mix was heard out. What Spotify follows it with is no playlist to
+    /// mix again.
+    pub(super) fn ended(&mut self) {
+        let over = self.found.take().map(|(context, _)| context);
+        self.forget();
+        self.refused = over;
+    }
+
+    /// Whether the player starting `uri` again is only the list changing
+    /// around it.
+    pub(super) fn goes_on_with(&mut self, uri: Option<&str>) -> bool {
+        self.reloading
+            .take()
+            .is_some_and(|reloading| Some(reloading.as_str()) == uri)
+    }
+}
+
+impl App {
+    /// Only this computer's players can be handed a mix, and only the
+    /// session can ask for suggestions.
+    fn smart_shuffle_possible(&self) -> bool {
+        self.local_ready && (matches!(self.target(), Target::Local) || self.targets_own_soloist())
+    }
+
+    /// Whether the shuffle button leads to Smart Shuffle for `context`.
+    pub fn smart_shuffle_offered(&self, context: Option<&str>) -> bool {
+        self.shuffle_wanted
+            && !self.smart.wanted
+            && self.smart_shuffle_possible()
+            && context.is_some_and(fits)
+    }
+
+    /// Whether `context` plays with suggestions, or is about to.
+    pub fn smart_shuffle_shown(&self, context: Option<&str>) -> bool {
+        if !self.smart_shuffle_possible() {
+            // Another device says so itself.
+            return self
+                .remote_fresh()
+                .is_some_and(|remote| remote.state.shuffle_state && remote.state.smart_shuffle);
+        }
+        self.smart.wanted
+            && self.shuffle_wanted
+            && context.is_some_and(|context| {
+                fits(context) && self.smart.refused.as_deref() != Some(context)
+            })
+    }
+
+    /// Whether the playing list holds `uri` as a suggestion.
+    pub fn is_suggested(&self, uri: &str) -> bool {
+        self.smart.suggested.contains(uri) && self.smart_shuffle_plays()
+    }
+
+    /// Whether this computer's own player holds the mix.
+    pub(super) fn smart_shuffle_loaded(&self) -> bool {
+        !self.smart.list.is_empty() && self.local_list.as_ref() == Some(&self.smart.list)
+    }
+
+    fn smart_shuffle_plays(&self) -> bool {
+        match self.target() {
+            Target::Local => self.smart_shuffle_loaded(),
+            _ => {
+                !self.smart.list.is_empty()
+                    && self.targets_own_soloist()
+                    && self.smart.found.as_ref().map(|(context, _)| context)
+                        == self.playing_context_uri().as_ref()
+            }
+        }
+    }
+
+    /// Shows the playing playlist with suggestions, for a deterministic
+    /// demonstration.
+    #[cfg(feature = "demo")]
+    pub(crate) fn play_as_smart_shuffle(&mut self, list: Vec<String>, suggested: Vec<String>) {
+        self.shuffle_wanted = true;
+        self.local.shuffle = true;
+        self.smart.wanted = true;
+        self.smart.suggested = suggested.into_iter().collect();
+        self.smart.list = list.clone();
+        self.local_list = Some(list);
+    }
+
+    pub(super) fn start_smart_shuffle(&mut self) {
+        self.smart.wanted = true;
+        self.smart.refused = None;
+        self.session_dirty = true;
+        if !self.shuffle_wanted {
+            self.set_shuffle(true);
+        }
+        self.follow_smart_shuffle();
+    }
+
+    /// Has the playing playlist's suggestions found, then plays the mix.
+    pub(super) fn follow_smart_shuffle(&mut self) {
+        if !self.smart.wanted
+            || !self.shuffle_wanted
+            || !self.smart_shuffle_possible()
+            || self.smart_shuffle_plays()
+        {
+            return;
+        }
+        let Some(context) = self.playing_context_uri().filter(|context| fits(context)) else {
+            return;
+        };
+        let is_this = |held: &Option<String>| held.as_ref() == Some(&context);
+        if is_this(&self.smart.refused) || is_this(&self.smart.asked) {
+            return;
+        }
+        if (self.smart.found.as_ref()).is_some_and(|(found, _)| *found == context) {
+            self.play_smart_shuffle();
+            return;
+        }
+        let songs = if is_liked(&context) {
+            let liked: Vec<String> = (self.library.liked.items.iter())
+                .map(|saved| saved.track.uri.clone())
+                .collect();
+            if liked.is_empty() {
+                self.ensure_liked_songs();
+                return;
+            }
+            Some(liked)
+        } else {
+            None
+        };
+        self.smart.generation = self.smart.generation.wrapping_add(1);
+        self.smart.asked = Some(context.clone());
+        self.backend.send(Command::SmartShuffle(Ask {
+            generation: self.smart.generation,
+            context,
+            songs,
+        }));
+    }
+
+    pub(super) fn receive_smart_shuffle(&mut self, answer: Answer) {
+        if answer.generation != self.smart.generation {
+            return;
+        }
+        let Some(context) = self.smart.asked.take() else {
+            return;
+        };
+        match answer.result {
+            Ok(found) => {
+                for track in &found.suggested {
+                    if let Some(id) = &track.id {
+                        self.track_cache
+                            .entry(id.clone())
+                            .or_insert_with(|| track.clone());
+                    }
+                }
+                self.smart.found = Some((context, found));
+                self.follow_smart_shuffle();
+            }
+            Err(error) => {
+                log::info!("Smart Shuffle: {error}");
+                self.smart.refused = Some(context);
+                self.toast(gettext(
+                    self.locale,
+                    "Spotify has no suggestions for this playlist right now. Plain shuffle goes on.",
+                ));
+            }
+        }
+    }
+
+    /// Puts the mix around the song that plays.
+    fn play_smart_shuffle(&mut self) {
+        let Some((context, found)) = self.smart.found.clone() else {
+            return;
+        };
+        // A song still on its way brings the mix along once it plays.
+        let Some(now) = self
+            .now_playing_live()
+            .filter(|now| self.current_track_uri().as_ref() == Some(&now.uri))
+        else {
+            return;
+        };
+        let local = matches!(self.target(), Target::Local);
+        // Previous still leads back to what was heard.
+        let mut list = if local && self.local_history.track == now.uri {
+            self.local_history.previous.clone()
+        } else {
+            Vec::new()
+        };
+        let index = list.len();
+        let room = MAX_PLAYED_URIS.saturating_sub(index);
+        let mixed = mix(&found, &now.uri, &list, room, &mut rand::rng());
+        list.extend(mixed);
+        if local {
+            self.local_list = Some(list.clone());
+            self.smart.reloading = Some(now.uri.clone());
+            self.backend.player(PlayerCommand::Load(LoadSpec {
+                uris: list.clone(),
+                offset_index: Some(index as u32),
+                position_ms: now.position_ms,
+                play: self.believed_playing(),
+                repeat: Some(self.local_repeat()),
+                ..LoadSpec::default()
+            }));
+        } else {
+            if !self.believed_playing() {
+                return;
+            }
+            // Soloist cannot play local files, and shuffles the mix itself.
+            list.retain(|uri| *uri == now.uri || !uri.starts_with(LOCAL_URI_PREFIX));
+            let mut request = PlayRequest::tracks(list.clone()).starting_at_index(0);
+            request.position_ms = now.position_ms;
+            self.start_play(request, false);
+        }
+        self.smart.suggested = (found.suggested.iter())
+            .map(|track| track.uri.clone())
+            .collect();
+        self.smart.list = list;
+        self.smart.found = Some((context.clone(), found));
+        self.keep_context(context, true);
+    }
+
+    /// The list that starts is still `uri` to the listener.
+    fn keep_context(&mut self, uri: String, shuffle: bool) {
+        self.assumed_context = Some(AssumedContext {
+            uri,
+            shuffle: Some(shuffle),
+            at: Instant::now(),
+        });
+        self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+        self.session_dirty = true;
+    }
+
+    /// Shuffle was turned off: the playlist itself goes on, in its own
+    /// order, from the song that plays.
+    pub(super) fn leave_smart_shuffle(&mut self) {
+        if !std::mem::take(&mut self.smart.wanted) {
+            return;
+        }
+        let plays = self.smart_shuffle_plays();
+        let found = self.smart.found.take();
+        self.smart.forget();
+        let (Some((context, found)), Some(now)) = (found, self.now_playing_live()) else {
+            return;
+        };
+        if !plays {
+            return;
+        }
+        let playing = self.believed_playing();
+        self.shuffle_wanted = false;
+        let mut request = if found.songs.contains(&now.uri) {
+            PlayRequest::context(context.clone()).starting_at_uri(now.uri.clone())
+        } else {
+            // A suggestion is nowhere in the playlist; it leads into it.
+            let mut uris = vec![now.uri.clone()];
+            uris.extend(found.songs);
+            uris.truncate(MAX_PLAYED_URIS);
+            PlayRequest::tracks(uris).starting_at_index(0)
+        };
+        request.position_ms = now.position_ms;
+        if matches!(self.target(), Target::Local) {
+            let load = LoadSpec {
+                play: playing,
+                repeat: Some(self.local_repeat()),
+                ..local_load(&request, false)
+            };
+            self.local_list = autoplay_list(&load);
+            self.smart.reloading = Some(now.uri);
+            self.backend.player(PlayerCommand::Load(load));
+        } else if playing {
+            self.start_play(request, false);
+        }
+        self.keep_context(context, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::headless_app;
+    use crate::player::LocalTrack;
+
+    const PLAYLIST: &str = "spotify:playlist:p";
+
+    fn uri(name: char) -> String {
+        format!("spotify:track:{name}")
+    }
+
+    struct Bench {
+        app: App,
+        ctx: egui::Context,
+    }
+
+    impl Bench {
+        /// Song `a` of a playlist plays shuffled on this computer.
+        fn new() -> Self {
+            let mut app = headless_app();
+            app.backend.set_offline(true);
+            app.local.connected = true;
+            app.local_ready = true;
+            let mut bench = Self {
+                app,
+                ctx: egui::Context::default(),
+            };
+            bench.act(Action::SetShuffle(true));
+            bench.act(Action::PlayContext {
+                uri: PLAYLIST.into(),
+                offset_uri: Some(uri('a')),
+                offset_index: None,
+            });
+            bench.hears('a');
+            bench.app.backend.take_player_commands();
+            bench
+        }
+
+        fn act(&mut self, action: Action) {
+            self.app.apply(action, &self.ctx);
+        }
+
+        fn hears(&mut self, name: char) {
+            let state = LocalState {
+                connected: true,
+                playback: Playback::Playing,
+                position_ms: 0,
+                track: Some(LocalTrack {
+                    uri: uri(name),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                }),
+                track_sequence: self.app.local.track_sequence + 1,
+                ..self.app.local.clone()
+            };
+            self.app.handle_local(state);
+        }
+
+        fn answer(&mut self, result: Result<Found, String>) {
+            let generation = self.app.smart.generation;
+            self.app
+                .receive_smart_shuffle(Answer { generation, result });
+        }
+
+        fn finds(&mut self, songs: &str, suggested: &str) {
+            self.answer(Ok(Found {
+                songs: songs.chars().map(uri).collect(),
+                suggested: (suggested.chars())
+                    .map(|name| Track {
+                        id: Some(name.to_string()),
+                        uri: uri(name),
+                        ..Default::default()
+                    })
+                    .collect(),
+            }));
+        }
+
+        fn load(&mut self) -> Option<LoadSpec> {
+            let commands = self.app.backend.take_player_commands();
+            commands
+                .into_iter()
+                .rev()
+                .find_map(|command| match command {
+                    PlayerCommand::Load(load) => Some(load),
+                    _ => None,
+                })
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            self.app.backend.shutdown();
+        }
+    }
+
+    /// The mix goes in around the playing song, which plays on from where it
+    /// is and is not heard twice.
+    #[test]
+    fn the_mix_takes_over_without_stopping_the_song() {
+        let mut bench = Bench::new();
+        assert!(bench.app.smart_shuffle_offered(Some(PLAYLIST)));
+        assert!(!bench.app.smart_shuffle_offered(Some("spotify:album:a")));
+        bench.act(Action::SmartShuffle);
+        assert!(bench.app.smart_shuffle_shown(Some(PLAYLIST)), "at once");
+        let asks = bench.app.backend.take_smart_asks();
+        assert_eq!(asks.len(), 1);
+        assert_eq!(
+            (asks[0].context.as_str(), &asks[0].songs),
+            (PLAYLIST, &None)
+        );
+
+        bench.app.local.position_ms = 42_000;
+        bench.app.local_history = crate::player::LocalHistory {
+            track: uri('a'),
+            previous: vec![uri('z')],
+        };
+        bench.finds("abcd", "12");
+        let load = bench.load().expect("the mix is loaded");
+        assert_eq!(load.uris[..2], [uri('z'), uri('a')]);
+        assert_eq!((load.offset_index, load.position_ms), (Some(1), 42_000));
+        assert!(load.play && load.shuffle.is_none(), "{load:?}");
+        assert_eq!(load.uris.len(), 6, "{:?}", load.uris);
+        assert_eq!(load.uris[5], uri('1'));
+
+        // The player starts the same song again, and says shuffle is off.
+        let listened = bench.app.log.listens().len();
+        bench.app.local.shuffle = false;
+        bench.hears('a');
+        assert!(bench.app.local.shuffle && bench.app.shuffle_wanted);
+        assert_eq!(bench.app.log.listens().len(), listened, "one listen");
+        assert_eq!(bench.app.playing_context_uri().as_deref(), Some(PLAYLIST));
+        assert!(bench.app.is_suggested(&uri('1')) && !bench.app.is_suggested(&uri('b')));
+        assert!(bench.app.backend.take_smart_asks().is_empty(), "asked once");
+        assert!(bench.load().is_none(), "loaded once");
+    }
+
+    #[test]
+    fn turning_it_off_goes_on_with_the_playlist_itself() {
+        for (playing, context) in [('b', Some(PLAYLIST)), ('1', None)] {
+            let mut bench = Bench::new();
+            bench.act(Action::SmartShuffle);
+            bench.finds("abcd", "12");
+            bench.hears('a');
+            bench.hears(playing);
+            bench.app.backend.take_player_commands();
+            bench.act(Action::ToggleShuffle);
+            assert!(!bench.app.smart.wanted && !bench.app.shuffle_wanted);
+            let load = bench.load().expect("the playlist");
+            assert_eq!(load.context_uri.as_deref(), context);
+            match context {
+                Some(_) => assert_eq!(load.offset_uri, Some(uri('b'))),
+                None => assert_eq!(
+                    load.uris,
+                    ['1', 'a', 'b', 'c', 'd'].map(uri),
+                    "a suggestion leads into the playlist"
+                ),
+            }
+            assert_ne!(load.shuffle, Some(true));
+            assert_eq!(bench.app.playing_context_uri().as_deref(), Some(PLAYLIST));
+        }
+    }
+
+    /// The mode stays for the next playlist, whose own suggestions are asked
+    /// for; an answer for the last one is too late.
+    #[test]
+    fn the_next_playlist_gets_its_own_mix() {
+        let mut bench = Bench::new();
+        bench.act(Action::SmartShuffle);
+        let old = bench.app.smart.generation;
+        bench.act(Action::PlayContext {
+            uri: "spotify:playlist:q".into(),
+            offset_uri: Some(uri('k')),
+            offset_index: None,
+        });
+        bench.hears('k');
+        let asks = bench.app.backend.take_smart_asks();
+        assert_eq!(asks.last().unwrap().context, "spotify:playlist:q");
+        bench.app.backend.take_player_commands();
+        bench.app.receive_smart_shuffle(Answer {
+            generation: old,
+            result: Ok(Found::default()),
+        });
+        assert!(bench.load().is_none());
+        bench.finds("kl", "3");
+        assert_eq!(bench.load().unwrap().uris, ['k', 'l', '3'].map(uri));
+
+        // An album has none, and plays plainly shuffled.
+        bench.act(Action::PlayContext {
+            uri: "spotify:album:a".into(),
+            offset_uri: Some(uri('m')),
+            offset_index: None,
+        });
+        bench.hears('m');
+        assert!(bench.app.backend.take_smart_asks().is_empty());
+        assert!(!bench.app.smart_shuffle_shown(Some("spotify:album:a")));
+        assert!(!bench.app.is_suggested(&uri('3')));
+    }
+
+    #[test]
+    fn without_suggestions_plain_shuffle_goes_on() {
+        let mut bench = Bench::new();
+        bench.act(Action::SmartShuffle);
+        bench.answer(Err("nothing".into()));
+        assert!(bench.load().is_none());
+        assert!(bench.app.shuffle_wanted);
+        assert!(!bench.app.smart_shuffle_shown(Some(PLAYLIST)));
+        bench.app.backend.take_smart_asks();
+        bench.hears('b');
+        assert!(bench.app.backend.take_smart_asks().is_empty(), "not again");
+    }
+
+    /// Another device is only told to shuffle, and says itself whether it
+    /// adds suggestions.
+    #[test]
+    fn another_device_shows_its_own_mode() {
+        let mut bench = Bench::new();
+        bench.app.local = LocalState::default();
+        bench.app.selected_device = Some("phone".into());
+        bench.app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                shuffle_state: true,
+                smart_shuffle: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        assert!(!bench.app.smart_shuffle_offered(Some(PLAYLIST)));
+        assert!(bench.app.smart_shuffle_shown(Some(PLAYLIST)));
+    }
+}

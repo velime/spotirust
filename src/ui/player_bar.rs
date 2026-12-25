@@ -287,6 +287,13 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     }
     let mut responses = vec![cover_response, title_response];
     text_ui.horizontal_top(|ui| {
+        if app.is_suggested(&now.uri) {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (rect, response) = ui.allocate_exact_size(vec2(12.0, 15.0), Sense::hover());
+            let rect = Rect::from_center_size(rect.center(), Vec2::splat(11.0));
+            theme::paint_icon(ui, Icon::SparkleFilled, rect, 11.0, palette.accent);
+            response.on_hover_text(gettext(app.locale, "Added by Smart Shuffle"));
+        }
         if now.artists.is_empty() {
             // An episode: the line under the title is the show's name, a
             // link only when the show's page exists.
@@ -659,13 +666,20 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     };
     let hidden = ui.opacity() == 0.0;
 
+    let context = app.playing_context_uri();
+    let smart = app.smart_shuffle_shown(context.as_deref());
+    let offers_smart = app.smart_shuffle_offered(context.as_deref());
     let shuffle_color = if shuffle { palette.accent } else { dim };
     let id = transport_id(ui, "shuffle");
     let shuffle_button = theme::icon_button_in_cell(
         ui,
         id,
         slot(widths[0]),
-        Icon::Shuffle,
+        if smart {
+            Icon::SmartShuffle
+        } else {
+            Icon::Shuffle
+        },
         18.0,
         shuffle_color,
         if shuffle {
@@ -674,21 +688,29 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
             palette.text
         },
         hidden,
-        &gettext(app.locale, "Shuffle"),
+        &super::widgets::shuffle_tip(app.locale, shuffle, smart, offers_smart),
     );
     shuffle_button.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::CheckBox,
             ui.is_enabled(),
             shuffle,
-            gettext(app.locale, "Shuffle"),
+            if smart {
+                gettext(app.locale, "Smart Shuffle")
+            } else {
+                gettext(app.locale, "Shuffle")
+            },
         )
     });
     if shuffle {
         selected_dot(ui, &shuffle_button, palette.accent);
     }
     if shuffle_button.clicked() {
-        app.actions.push(Action::ToggleShuffle);
+        app.actions.push(if offers_smart {
+            Action::SmartShuffle
+        } else {
+            Action::ToggleShuffle
+        });
     }
 
     let id = transport_id(ui, "previous");

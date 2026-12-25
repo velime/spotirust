@@ -73,6 +73,9 @@ Spotifast uses separate credentials for Web API access and local playback:
    private response can change without notice. Radio pages come only from
    this session: the Web API has no stations. Opening one resolves the
    station and reads its songs' details in one batched request.
+   Smart Shuffle reads the playlist's rows and up to four stations, the
+   playlist's and those of three of its songs, once each time a playlist
+   starts with it on. No Web API request is spent on it.
    Spotify's DJ comes from this session too: starting it reads its playlist's
    context, the session that names, and one page of songs, and each later set
    is one more page. Only `lexicon-session-provider` addresses in an answer

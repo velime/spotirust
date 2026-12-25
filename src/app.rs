@@ -958,6 +958,7 @@ pub struct App {
     /// Genres and portraits of the artists in the log.
     pub known_artists: crate::stats::artists::Known,
     pub dj: dj::Dj,
+    pub smart: smart_shuffle::SmartShuffle,
     pub stats_view: crate::stats::report::View,
     /// The song being heard and for how long.
     listening: Option<Listening>,
@@ -1849,6 +1850,7 @@ impl App {
             log: crate::stats::Log::new(listening_dir),
             known_artists: Default::default(),
             dj: dj::Dj::new(booth),
+            smart: smart_shuffle::SmartShuffle::new(session.smart_shuffle),
             stats_view: Default::default(),
             listening: None,
             recents: crate::model::CursorList::default(),
@@ -4015,6 +4017,7 @@ impl App {
                     generation,
                     result,
                 } => self.receive_radio(&seed, generation, result),
+                Event::SmartShuffle(answer) => self.receive_smart_shuffle(answer),
                 Event::Dj(answer) => self.receive_dj(answer),
                 Event::Prerelease {
                     uri,
@@ -4777,6 +4780,7 @@ impl App {
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
         self.dj.reset();
+        self.smart.forget();
         self.liked_fill = false;
         self.liked_artist_counts.clear();
         self.liked_artist_counts_rev = u64::MAX;
@@ -4936,17 +4940,26 @@ impl App {
             .sum()
     }
 
-    fn handle_local(&mut self, state: LocalState) {
+    fn handle_local(&mut self, mut state: LocalState) {
+        // The player is handed Smart Shuffle's songs in the order they play.
+        if self.smart_shuffle_loaded() {
+            state.shuffle = true;
+        }
         if self
             .local_transfer_sequence
             .is_some_and(|sequence| sequence != state.track_sequence)
         {
             self.local_transfer_sequence = None;
         }
-        if state.track_sequence != self.local.track_sequence
-            && matches!(self.target(), Target::Local)
-        {
-            self.finish_listening();
+        if state.track_sequence != self.local.track_sequence {
+            if self
+                .smart
+                .goes_on_with(state.track.as_ref().map(|track| track.uri.as_str()))
+            {
+                self.last_now_playing_sequence = state.track_sequence;
+            } else if matches!(self.target(), Target::Local) {
+                self.finish_listening();
+            }
         }
         let track_changed =
             state.track != self.local.track || state.track_sequence != self.local.track_sequence;
@@ -5030,6 +5043,7 @@ impl App {
         } else if let Some(seed) = ended {
             log::info!("the list ended; playing what Spotify follows {seed} with");
             self.local_list = None;
+            self.smart.ended();
             self.backend.player(PlayerCommand::Load(LoadSpec {
                 context_uri: Some(seed),
                 play: true,
@@ -5497,6 +5511,7 @@ impl App {
         self.resume_context = self.playing_context_uri();
         self.resume_track = Some(now.uri.clone());
         self.resume_position_ms = 0;
+        self.follow_smart_shuffle();
         if now.local
             && !now.is_episode
             && let Some(id) = &now.id
@@ -13112,6 +13127,7 @@ impl App {
     }
 
     fn start_play(&mut self, request: PlayRequest, shuffle_first: bool) {
+        self.smart.forget();
         self.soloist_handback = false;
         // Whatever starts now replaces a play still waiting for Liked Songs,
         // or for the device list after a 404.
@@ -14216,6 +14232,9 @@ impl App {
     }
 
     fn set_shuffle(&mut self, shuffle: bool) {
+        if !shuffle {
+            self.leave_smart_shuffle();
+        }
         // A Shuffle Play still waiting for Liked Songs follows this newer
         // choice, which `shuffle_wanted` now holds, rather than turning
         // shuffle back on when it starts.
@@ -16867,6 +16886,7 @@ impl App {
             Action::ClearQueue => self.clear_queue(),
             Action::SaveQueueAsPlaylist => self.save_queue_as_playlist(),
             Action::SaveRadio(seed) => self.save_radio(&seed),
+            Action::SmartShuffle => self.start_smart_shuffle(),
             Action::StartDj => self.start_dj(),
             Action::NextDjSet => self.next_dj_set(),
             Action::SetHiddenInPlaylist {
@@ -18964,6 +18984,7 @@ impl App {
                     .map(|queue| queue.queue.iter().take(30).cloned().collect())
                     .unwrap_or_default(),
                 shuffle_on: self.shuffle_wanted,
+                smart_shuffle: self.smart.wanted,
                 repeat: self.local_repeat().api_name().into(),
                 sorts: self
                     .table_sorts
@@ -19918,6 +19939,7 @@ fn cover_error(locale: Locale, error: &crate::api::client::ApiError) -> String {
 
 mod dj;
 mod radio;
+mod smart_shuffle;
 
 /// A list read before the playback session is up may come from a personal
 /// app, which cannot see Spotify's own playlists. The ones shown keep their

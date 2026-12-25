@@ -4882,3 +4882,23 @@ msgstr ""
 msgctxt "column heading"
 msgid "Artist"
 msgstr ""
+
+#: src/ui/player_bar.rs
+msgid "Smart Shuffle"
+msgstr ""
+
+#: src/ui/widgets.rs
+msgid "Turn on Smart Shuffle"
+msgstr ""
+
+#: src/ui/widgets.rs
+msgid "Turn off Smart Shuffle"
+msgstr ""
+
+#: src/ui/player_bar.rs
+msgid "Added by Smart Shuffle"
+msgstr ""
+
+#: src/app/smart_shuffle.rs
+msgid "Spotify has no suggestions for this playlist right now. Plain shuffle goes on."
+msgstr ""

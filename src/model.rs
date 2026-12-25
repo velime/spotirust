@@ -1518,6 +1518,8 @@ pub enum Action {
     SaveQueueAsPlaylist,
     /// Save a radio page's songs to a new playlist, by the seed's URI.
     SaveRadio(String),
+    /// Shuffle, with songs Spotify suggests for the playlist in between.
+    SmartShuffle,
     /// Starts the DJ, or resumes it.
     StartDj,
     /// The DJ button: another set at once.

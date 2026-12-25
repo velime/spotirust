@@ -2544,6 +2544,7 @@ pub(crate) fn title_cell(
         line.text(row.item.name(), theme::medium(14.0), title_color);
         match row.item {
             PlayableItem::Track(track) => {
+                suggested_badge(&mut line, app, row);
                 if track.explicit {
                     explicit_badge(&mut line, &palette);
                 }
@@ -2615,6 +2616,7 @@ pub(crate) fn title_cell(
         line.set_max_width(width);
         match row.item {
             PlayableItem::Track(track) => {
+                suggested_badge(&mut line, app, row);
                 if track.explicit {
                     explicit_badge(&mut line, &palette);
                 }
@@ -3166,6 +3168,38 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
                     });
                 });
         });
+}
+
+/// What the shuffle button does next, or which mode is on.
+pub(crate) fn shuffle_tip(
+    locale: Locale,
+    shuffle: bool,
+    smart: bool,
+    offers_smart: bool,
+) -> std::borrow::Cow<'static, str> {
+    if smart {
+        gettext(locale, "Turn off Smart Shuffle")
+    } else if offers_smart {
+        gettext(locale, "Turn on Smart Shuffle")
+    } else if shuffle {
+        gettext(locale, "Shuffle off")
+    } else {
+        gettext(locale, "Shuffle")
+    }
+}
+
+/// Marks a song Smart Shuffle added to the queue.
+fn suggested_badge(line: &mut Line<'_>, app: &App, row: &TrackRow<'_>) {
+    if matches!(row.context, RowContext::Queue) && app.is_suggested(row.item.uri()) {
+        let rect = line.square(12.0);
+        theme::paint_icon(
+            line.ui(),
+            Icon::SparkleFilled,
+            rect,
+            12.0,
+            app.palette.accent,
+        );
+    }
 }
 
 pub(crate) fn explicit_badge(line: &mut Line<'_>, palette: &Palette) {

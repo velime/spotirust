@@ -357,6 +357,8 @@ impl App {
         }
         // The DJ chose the order, and goes on where a list would repeat.
         if self.shuffle_wanted {
+            // Its playlist need not come back for the DJ to replace it.
+            self.smart.forget();
             self.set_shuffle(false);
         }
         if self.local_repeat() != RepeatMode::Off {
@@ -594,6 +596,48 @@ mod tests {
         assert!(bench.app.backend.take_dj_asks().is_empty());
         bench.ends();
         assert_eq!(bench.loaded(), Some(("Efg".into(), 0)));
+    }
+
+    /// Turning Smart Shuffle off puts its playlist back in the player, which
+    /// the DJ is about to replace.
+    #[test]
+    fn the_dj_takes_over_from_smart_shuffle_with_one_load() {
+        use crate::smart_shuffle::{Answer, Found};
+        let mut bench = Bench::new();
+        bench.app.local_ready = true;
+        bench.act(Action::SetShuffle(true));
+        bench.act(Action::PlayContext {
+            uri: "spotify:playlist:p".into(),
+            offset_uri: Some(uri("x")),
+            offset_index: None,
+        });
+        bench.hears("x");
+        bench.act(Action::SmartShuffle);
+        let asks = bench.app.backend.take_smart_asks();
+        bench.app.receive_smart_shuffle(Answer {
+            generation: asks.last().unwrap().generation,
+            result: Ok(Found {
+                songs: vec![uri("x"), uri("y")],
+                suggested: vec![Track {
+                    uri: uri("z"),
+                    ..Default::default()
+                }],
+            }),
+        });
+        assert_eq!(bench.loaded(), Some(("xyz".into(), 0)));
+
+        bench.act(Action::StartDj);
+        bench.answer(songs("Abcd", None));
+        let commands = bench.app.backend.take_player_commands();
+        let loads: Vec<&LoadSpec> = (commands.iter())
+            .filter_map(|command| match command {
+                PlayerCommand::Load(load) => Some(load),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(loads.len(), 1, "{loads:?}");
+        assert_eq!(loads[0].uris[0], uri("A"));
+        assert!(!bench.app.smart.wanted && !bench.app.shuffle_wanted);
     }
 
     #[test]

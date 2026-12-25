@@ -438,9 +438,17 @@ pub fn actions_row(
                 }
             }
             let shuffle = app.playing_context_shuffle();
+            // The page's own playlist, when it is the one that plays.
+            let context = app.playing_context_uri().filter(|playing| playing == uri);
+            let smart = app.smart_shuffle_shown(context.as_deref());
+            let offers_smart = app.smart_shuffle_offered(context.as_deref());
             if theme::icon_button(
                 ui,
-                Icon::Shuffle,
+                if smart {
+                    Icon::SmartShuffle
+                } else {
+                    Icon::Shuffle
+                },
                 26.0,
                 if shuffle {
                     palette.accent
@@ -454,15 +462,15 @@ pub fn actions_row(
                 } else {
                     palette.text
                 },
-                &if shuffle {
-                    gettext(locale, "Shuffle off")
-                } else {
-                    gettext(locale, "Shuffle")
-                },
+                &widgets::shuffle_tip(locale, shuffle, smart, offers_smart),
             )
             .clicked()
             {
-                app.actions.push(Action::SetShuffle(!shuffle));
+                app.actions.push(if offers_smart {
+                    Action::SmartShuffle
+                } else {
+                    Action::SetShuffle(!shuffle)
+                });
             }
         }
         if let Some((uri, saved)) = &actions.saved {

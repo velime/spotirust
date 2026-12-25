@@ -13,6 +13,7 @@ pub mod home;
 mod keys;
 pub mod library;
 mod line;
+pub mod listening_stats;
 pub mod login;
 mod lyrics;
 pub mod new_releases;
@@ -334,7 +335,12 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             let page = app.page().clone();
             let overview = matches!(
                 page,
-                Page::Home | Page::Search | Page::Settings | Page::Queue | Page::Downloads
+                Page::Home
+                    | Page::Search
+                    | Page::Settings
+                    | Page::Queue
+                    | Page::Downloads
+                    | Page::Stats
             );
             // The wash belongs to the page's hero, so it scrolls away with
             // it. The page's offset is known once it has been laid out, so
@@ -408,6 +414,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
                                 Page::Queue => queue::page(app, ui),
                                 Page::Downloads => downloads::page(app, ui),
+                                Page::Stats => listening_stats::page(app, ui),
                                 Page::Settings => settings::show(app, ui),
                             }
                         });

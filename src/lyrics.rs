@@ -707,7 +707,7 @@ pub fn clean_artist(artist: &str) -> String {
 }
 
 /// Lowercase, accents folded, punctuation gone, one space between words.
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut space = false;
     for c in text.chars() {

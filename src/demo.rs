@@ -1138,6 +1138,32 @@ fn sample_downloads(app: &mut App) {
     }
 }
 
+/// Two weeks of listening to the sample songs, the first of them the most.
+fn sample_listening(app: &mut App) {
+    let songs = app.home.top_tracks.get().cloned().unwrap_or_default();
+    let genres = ["Electronic", "Alternative", "Hip-Hop/Rap", "Soundtrack"];
+    let now = jiff::Timestamp::now().as_second();
+    let known = &mut app.known_artists;
+    for (index, song) in songs.iter().enumerate() {
+        for artist in &song.artists {
+            if let Some(id) = &artist.id {
+                let genre = genres[index % genres.len()].to_string();
+                known.genres.entry(id.clone()).or_insert(vec![genre]);
+            }
+        }
+        for play in 0..(14 - index.min(13)) as i64 {
+            let hours = play * 23 + index as i64 * 3 + 1;
+            let heard = match play % 5 {
+                4 => 12_000,
+                part => song.duration_ms / 5 * (part as u32 + 2),
+            };
+            let at = now - hours * 60 * 60;
+            app.log.add(&song.uri, song.into(), at, heard);
+        }
+    }
+    known.revision += 1;
+}
+
 /// Select sample pages and UI states for deterministic, unauthenticated demos.
 /// The By You fixtures cover owned rows and an intentionally unmatched search.
 #[cfg(feature = "demo")]
@@ -1537,6 +1563,22 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "downloads" => {
                 app.open(Page::Downloads);
                 sample_downloads(app);
+            }
+            "stats" | "stats-songs" | "stats-artists" | "stats-albums" | "stats-genres"
+            | "stats-history" | "stats-empty" => {
+                use crate::stats::report::Tab;
+                app.open(Page::Stats);
+                if surface != "stats-empty" {
+                    sample_listening(app);
+                }
+                app.stats_view.tab = match surface {
+                    "stats-songs" => Tab::Songs,
+                    "stats-artists" => Tab::Artists,
+                    "stats-albums" => Tab::Albums,
+                    "stats-genres" => Tab::Genres,
+                    "stats-history" => Tab::History,
+                    _ => Tab::Overview,
+                };
             }
             "downloads-tools" => {
                 app.open(Page::Downloads);
@@ -6512,6 +6554,101 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[test]
+    fn the_statistics_page_ranks_the_songs_heard_and_opens_its_parts() {
+        use crate::stats::report::{Order, Period, Tab, View};
+        let (ctx, mut app) = accessible_app("stats-page");
+        let view = crate::ui::listening_stats::page;
+        app.stats_view.period = Period::All;
+        let text = view_frame(&ctx, &mut app, vec![], view);
+        let says = |text: &[(String, egui::Rect)], words: &str| {
+            text.iter().any(|(text, _)| text.contains(words))
+        };
+        assert!(says(&text, "Nothing listened to in this period"));
+
+        sample_listening(&mut app);
+        app.log.add(
+            "spotify:track:mine",
+            crate::stats::Song {
+                name: "Longest of all".into(),
+                duration_ms: 9_000_000,
+                ..(&track(0)).into()
+            },
+            jiff::Timestamp::now().as_second() - 60,
+            7_380_000,
+        );
+        let text = view_frame(&ctx, &mut app, vec![], view);
+        for words in ["Time listened", "Top songs", "Longest of all", "2 hr 3 min"] {
+            assert!(says(&text, words), "{words}: {text:?}");
+        }
+        // Its portraits are asked for once.
+        assert!(matches!(
+            app.actions.as_slice(),
+            [.., Action::FindPortraits(ids)] if !ids.is_empty()
+        ));
+        app.local_ready = false;
+        app.actions.clear();
+        let genres = sidebar_text(&text, "Genres").center();
+        let click = pointer_click(genres, egui::PointerButton::Primary);
+        view_frame(&ctx, &mut app, click, view);
+        let wanted = View {
+            period: Period::All,
+            order: Order::Time,
+            tab: Tab::Genres,
+        };
+        assert!(
+            matches!(app.actions.as_slice(), [Action::SetStatsView(view)] if *view == wanted),
+            "{:?}",
+            app.actions
+        );
+        for (tab, words) in [
+            (Tab::Songs, "Longest of all"),
+            (Tab::Artists, "1"),
+            (Tab::Albums, "1"),
+            (Tab::Genres, "Apple's music catalogue"),
+            (Tab::History, "1 minute ago"),
+        ] {
+            app.stats_view.tab = tab;
+            view_frame(&ctx, &mut app, vec![], view);
+            let text = view_frame(&ctx, &mut app, vec![], view);
+            assert!(says(&text, words), "{tab:?}: {text:?}");
+        }
+        app.backend.shutdown();
+    }
+
+    /// Artists without a genre are looked up in the background, a few at a
+    /// time, and a service that refuses is left alone.
+    #[test]
+    fn genres_are_looked_up_once_each_until_the_service_refuses() {
+        use crate::backend::Event;
+        let (ctx, mut app) = accessible_app("stats-genres");
+        app.offline = false;
+        let artists: Vec<(String, String)> = (0..60)
+            .map(|index| (format!("id{index}"), format!("Artist {index}")))
+            .collect();
+        app.apply(Action::FindGenres(artists.clone()), &ctx);
+        assert!(app.known_artists.searching);
+        let before = app.known_artists.revision;
+        let found = Event::Genres {
+            id: "id0".into(),
+            genres: vec!["Rock".into()],
+        };
+        app.handle_backend_events(vec![found, Event::GenresDone { failed: false }]);
+        assert_eq!(app.known_artists.genres["id0"], ["Rock"]);
+        assert!(app.known_artists.revision > before, "the page is made anew");
+        assert!(!app.known_artists.searching);
+
+        app.handle_backend_events(vec![Event::GenresDone { failed: true }]);
+        app.apply(Action::FindGenres(artists), &ctx);
+        assert!(!app.known_artists.searching, "not asked again");
+
+        // Clearing the history forgets the artists and the listening too.
+        sample_listening(&mut app);
+        app.apply(Action::ClearPlayHistory, &ctx);
+        assert!(app.log.listens().is_empty() && app.known_artists.genres.is_empty());
+        app.backend.shutdown();
+    }
+
     /// An uncensored recording adds a dot after the title, and nothing else
     /// in the bar moves or appears.
     #[test]
@@ -10610,6 +10747,7 @@ mod tests {
             Page::Artist("art0".into()),
             Page::Show("sh0".into()),
             Page::Queue,
+            Page::Stats,
             Page::Settings,
         ];
         for page in pages {

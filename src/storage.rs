@@ -78,7 +78,9 @@ impl Usage {
                         // Clear artwork removes only files directly in this folder.
                         measure(&dirs.art_cache_dir(), false).into(),
                         measure(&dirs.audio_cache_dir(), true).into(),
-                        measure(&dirs.history_file(), false).into(),
+                        measure(&dirs.history_file(), false)
+                            .and_then(|plays| Ok(plays + measure(&dirs.listening_dir(), false)?))
+                            .into(),
                     ];
                     let _ = send.send(sizes);
                     ctx.request_repaint();

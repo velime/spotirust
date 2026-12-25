@@ -728,7 +728,26 @@ time; pausing or seeking the current play does not create another entry.
 The same play reported both locally and by Spotify appears once.
 
 The local list is stored in `history.json` and is never uploaded. Settings →
-Storage shows its location and has a **Clear history** button.
+Storage shows its location and has a **Clear history** button, which also
+empties the listening stats.
+
+## Listening stats {#stats}
+
+The column chart at the top of the window, or **Listening stats** in the **…**
+menu, shows the songs, artists, albums and genres you listened to most, when
+you listen, and every recent play. Choose the period, from today to all time,
+and whether to rank by time or by plays.
+
+Songs played in Spotifast count for as long as you heard them: a pause adds
+nothing, and a song you skip adds only its few seconds and no play. An
+uncensored recording that takes over a song is part of the same play. Spotify
+does not say how long a song lasted on another device, so such plays count at
+the song's full length, and only those Spotify still lists while Spotifast is
+open are known.
+
+Counting starts with this version, from what the Recent tab had kept. The log
+stays on this computer. Genres come from Apple's music catalogue, one for each
+artist, and are looked up while the page is open.
 
 On Windows, the main window's minimize, maximize, and close buttons share the
 top bar with Spotifast's controls. Drag an empty part of that bar to move or

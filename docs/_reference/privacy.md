@@ -71,6 +71,12 @@ Spotifast connects only to the services below.
   can turn automatic checks off in Settings. Downloading an update, and the
   first opening of MilkDrop, also fetch files from GitHub. No Spotify data is
   sent.
+- **Apple.** While the listening stats page is open, the names of the artists
+  you listened to most are looked up one by one in Apple's public
+  [iTunes Search API](https://itunes.apple.com) to learn their genres. Apple
+  sees your IP address and those names, and nothing about your Spotify
+  account. Each artist is asked for once, and the listening log itself never
+  leaves your computer.
 - **YouTube.** Only when you choose Download. The song's artist and title are
   searched for on YouTube and the matching recording is fetched from it.
   YouTube sees your IP address, as when you open its website. Nothing about

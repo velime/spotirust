@@ -5050,3 +5050,125 @@ msgstr "Убрать сдвиг текста"
 #, rust-format
 msgid "Lyrics from {source}"
 msgstr "Текст: {source}"
+
+msgid "Overview"
+msgstr "Обзор"
+
+msgid "Genres"
+msgstr "Жанры"
+
+msgid "History"
+msgstr "История"
+
+msgid "Nothing listened to in this period"
+msgstr "За это время ничего не прослушано"
+
+msgid "Songs you play here are counted by the time you hear them."
+msgstr "Песни, которые вы включаете здесь, считаются по времени, что вы их слушали."
+
+msgid "Listening stats"
+msgstr "Статистика прослушиваний"
+
+msgid "By time"
+msgstr "По времени"
+
+msgid "By plays"
+msgstr "По прослушиваниям"
+
+msgid "Today"
+msgstr "Сегодня"
+
+msgid "This week"
+msgstr "Эта неделя"
+
+msgid "This month"
+msgstr "Этот месяц"
+
+msgid "Last month"
+msgstr "Прошлый месяц"
+
+msgid "This year"
+msgstr "Этот год"
+
+msgid "Top songs"
+msgstr "Топ треков"
+
+msgid "Top artists"
+msgstr "Топ исполнителей"
+
+msgid "Top albums"
+msgstr "Топ альбомов"
+
+msgid "Top genres"
+msgstr "Топ жанров"
+
+msgid "When you listen"
+msgstr "Когда вы слушаете"
+
+msgid "Spotify does not say how long songs were played on other devices, so they count at their full length."
+msgstr "Spotify не сообщает, сколько песни играли на других устройствах, поэтому они считаются целиком."
+
+msgid "Time listened"
+msgstr "Время прослушивания"
+
+msgid "On a day with music"
+msgstr "За день с музыкой"
+
+msgid "Different songs"
+msgstr "Разных треков"
+
+msgid "Different artists"
+msgstr "Разных исполнителей"
+
+msgid "Days with music"
+msgstr "Дней с музыкой"
+
+msgid "Looking up genres…"
+msgstr "Ищем жанры…"
+
+msgid "Some genres couldn't be looked up"
+msgstr "Часть жанров найти не удалось"
+
+msgid "Genres come from Apple's music catalogue, by the artist's name."
+msgstr "Жанры берутся из музыкального каталога Apple по имени исполнителя."
+
+msgid "Skipped"
+msgstr "Пропущено"
+
+msgid "All time"
+msgstr "За всё время"
+
+#, rust-format
+msgid "{count} play"
+msgid_plural "{count} plays"
+msgstr[0] "{count} прослушивание"
+msgstr[1] "{count} прослушивания"
+msgstr[2] "{count} прослушиваний"
+
+msgctxt "weekday"
+msgid "Mon"
+msgstr "Пн"
+
+msgctxt "weekday"
+msgid "Tue"
+msgstr "Вт"
+
+msgctxt "weekday"
+msgid "Wed"
+msgstr "Ср"
+
+msgctxt "weekday"
+msgid "Thu"
+msgstr "Чт"
+
+msgctxt "weekday"
+msgid "Fri"
+msgstr "Пт"
+
+msgctxt "weekday"
+msgid "Sat"
+msgstr "Сб"
+
+msgctxt "weekday"
+msgid "Sun"
+msgstr "Вс"

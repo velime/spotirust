@@ -20,7 +20,7 @@ use super::{Failure, images, iso8601, metadata, metadata_tolerating, non_empty, 
 use crate::api::ApiError;
 use crate::api::models::{
     Album, Artist, ArtistRef, Copyright, CursorPage, Cursors, Episode, Page, PlayableItem,
-    SavedAlbum, SavedShow, SavedTrack, Show, Track,
+    SavedAlbum, SavedShow, SavedTrack, Show, Track, pick_image,
 };
 
 /// Releases, songs and episodes to a page, as many as the Web API gives.
@@ -197,6 +197,28 @@ fn slice<T>(all: &[T], offset: u32, limit: u32) -> &[T] {
 pub async fn artist(session: &Session, id: &str) -> Result<Artist, Failure> {
     let entry = artist_entry(session, id).await?;
     artist_from(id, &entry).ok_or_else(|| retry("the artist has no name"))
+}
+
+/// The portraits of several artists at once, by id.
+pub async fn portraits(
+    session: &Session,
+    ids: &[String],
+) -> Result<Vec<(String, String)>, Failure> {
+    let uris: Vec<String> = ids
+        .iter()
+        .filter(|id| SpotifyId::from_base62(id).is_ok())
+        .map(|id| format!("spotify:artist:{id}"))
+        .collect();
+    let found = entities::<proto::Artist>(session, ExtensionKind::ARTIST_V4, &uris).await?;
+    Ok(found
+        .iter()
+        .filter_map(|(uri, entry)| {
+            let id = id_of(uri);
+            let artist = artist_from(&id, entry)?;
+            let portrait = pick_image(&artist.images, 300)?.to_owned();
+            Some((id, portrait))
+        })
+        .collect())
 }
 
 /// One page of an artist's releases, in the Web API's order: its groups one

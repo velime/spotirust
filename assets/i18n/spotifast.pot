@@ -4388,3 +4388,161 @@ msgstr ""
 #, rust-format
 msgid "Lyrics from {source}"
 msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Overview"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Genres"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "History"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Nothing listened to in this period"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Songs you play here are counted by the time you hear them."
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Listening stats"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "By time"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "By plays"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Today"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "This week"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "This month"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Last month"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "This year"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Top songs"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Top artists"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Top albums"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Top genres"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "When you listen"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Spotify does not say how long songs were played on other devices, so they count at their full length."
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Time listened"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "On a day with music"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Different songs"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Different artists"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Days with music"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Looking up genres…"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Some genres couldn't be looked up"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Genres come from Apple's music catalogue, by the artist's name."
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "Skipped"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgid "All time"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+#, rust-format
+msgid "{count} play"
+msgid_plural "{count} plays"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/listening_stats.rs
+msgctxt "weekday"
+msgid "Mon"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgctxt "weekday"
+msgid "Tue"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgctxt "weekday"
+msgid "Wed"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgctxt "weekday"
+msgid "Thu"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgctxt "weekday"
+msgid "Fri"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgctxt "weekday"
+msgid "Sat"
+msgstr ""
+
+#: src/ui/listening_stats.rs
+msgctxt "weekday"
+msgid "Sun"
+msgstr ""

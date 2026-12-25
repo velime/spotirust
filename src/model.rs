@@ -128,6 +128,8 @@ pub enum Page {
     Queue,
     /// Songs being saved as files.
     Downloads,
+    /// What was listened to and for how long.
+    Stats,
     Settings,
 }
 
@@ -150,6 +152,7 @@ impl Page {
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
             Page::Downloads => "downloads".into(),
+            Page::Stats => "stats".into(),
             Page::Settings => "settings".into(),
         }
     }
@@ -167,6 +170,7 @@ impl Page {
             "episodes" => Page::Episodes,
             "queue" => Page::Queue,
             "downloads" => Page::Downloads,
+            "stats" => Page::Stats,
             "settings" => Page::Settings,
             other => {
                 let (kind, id) = other.split_once(':')?;
@@ -1361,6 +1365,10 @@ pub enum Action {
     ForgetSearch(String),
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),
+    SetStatsView(crate::stats::report::View),
+    /// Look up the genres of these artists, by id and name.
+    FindGenres(Vec<(String, String)>),
+    FindPortraits(Vec<String>),
     FocusSearch,
     LoadMore(Page),
     LoadWindow {

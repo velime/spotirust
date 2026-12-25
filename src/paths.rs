@@ -161,6 +161,17 @@ impl AppDirs {
         self.state.join("history.json")
     }
 
+    /// Every play with the time it was heard, a file a month. See
+    /// [`crate::stats`].
+    pub fn listening_dir(&self) -> PathBuf {
+        self.state.join("listening")
+    }
+
+    /// The genres and portraits of the artists listened to.
+    pub fn known_artists_file(&self) -> PathBuf {
+        self.cache.join("known-artists.json")
+    }
+
     pub fn shared_web_token_file(&self) -> PathBuf {
         self.state.join("shared_web_api_token.json")
     }

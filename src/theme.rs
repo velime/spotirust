@@ -485,6 +485,7 @@ fastframe_icons::icons! {
         BookmarkFilled => "bookmark-filled",
         Car => "car",
         Cast => "cast",
+        ChartColumn => "chart-column",
         Check => lucide "check",
         ChevronDown => lucide "chevron-down",
         ChevronLeft => lucide "chevron-left",

@@ -24,6 +24,8 @@ Spotifast follows each platform's conventions. On Linux:
 | Legacy proxy password | `~/.local/state/spotifast/proxy_password` | Removed after protected migration |
 | Last session | `~/.local/state/spotifast/session.json` | Yes |
 | Play history | `~/.local/state/spotifast/history.json` | Yes |
+| Listening stats, a file a month | `~/.local/state/spotifast/listening/` | Yes, the stats start over |
+| Genres and portraits of the artists listened to | `~/.cache/spotifast/known-artists.json` | Always |
 | Download programs (Windows) | `~/.local/state/spotifast/download-tools/` | Yes, they are fetched again |
 | Unfinished downloads | `~/.cache/spotifast/downloads/` | Always |
 | Uncensored recordings, at most 300 MB, and their list | `~/.cache/spotifast/anticensor/` | Always |

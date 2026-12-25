@@ -807,6 +807,12 @@ pub enum Command {
     },
     Download(Box<crate::downloads::Order>),
     CancelDownload(u64),
+    /// Read the listening log and what is known of its artists.
+    ReadListening,
+    /// Look up what kind of music these artists, by id and name, make.
+    FindGenres(Vec<(String, String)>),
+    /// Look up the portraits of the artists with these ids.
+    FindPortraits(Vec<String>),
     /// Find the songs in the local files folder, off the UI thread, as the
     /// player does when it starts.
     ScanLocalFiles(std::path::PathBuf),
@@ -1071,6 +1077,19 @@ pub enum Event {
         id: u64,
         status: crate::downloads::Status,
     },
+    /// The listening log and what an earlier run knew of its artists.
+    Listening(Box<(crate::stats::Loaded, crate::stats::artists::Known)>),
+    /// An artist's genres; none when nobody of that name has one.
+    Genres {
+        id: String,
+        genres: Vec<String>,
+    },
+    /// The genres asked for are all looked up, or the search gave up.
+    GenresDone {
+        failed: bool,
+    },
+    /// Portraits by artist id.
+    Portraits(Vec<(String, String)>),
     /// The songs in `folder`, by the `spotify:local:` URIs they play for.
     LocalFiles {
         folder: std::path::PathBuf,
@@ -2590,6 +2609,9 @@ impl Worker {
                 Command::CheckDownloadTools => self.prepare_download_tools(false),
                 Command::InstallDownloadTools => self.prepare_download_tools(true),
                 Command::ReadDownloadSongs { uri, name } => self.read_download_songs(uri, name),
+                Command::ReadListening => self.read_listening(),
+                Command::FindGenres(artists) => self.find_genres(artists),
+                Command::FindPortraits(ids) => self.find_portraits(ids),
                 Command::Download(order) => self.download(*order),
                 Command::CancelDownload(id) => {
                     if let Some(job) = self.download_jobs.remove(&id) {
@@ -5479,6 +5501,66 @@ impl Worker {
     }
 
     /// Reads an album or playlist page by page, the way its own page does.
+    fn read_listening(&self) {
+        let folder = self.dirs.listening_dir();
+        let known = self.dirs.known_artists_file();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::task::spawn_blocking(move || {
+            use crate::stats::{artists::Known, read};
+            let found = Box::new((read(&folder), Known::read(&known)));
+            let _ = events.send(Event::Listening(found));
+            waker.wake();
+        });
+    }
+
+    fn find_genres(&self, artists: Vec<(String, String)>) {
+        use crate::stats::artists::{PACE, look_up};
+        let http = self.http.client();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let search = async {
+                let http = http.map_err(anyhow::Error::msg)?;
+                for (index, (id, name)) in artists.into_iter().enumerate() {
+                    if index > 0 {
+                        tokio::time::sleep(PACE).await;
+                    }
+                    let genres = look_up(&http, &name).await?;
+                    let _ = events.send(Event::Genres { id, genres });
+                    waker.wake();
+                }
+                anyhow::Ok(())
+            };
+            let found = search.await;
+            if let Err(error) = &found {
+                log::warn!("could not look up genres: {error}");
+            }
+            let failed = found.is_err();
+            let _ = events.send(Event::GenresDone { failed });
+            waker.wake();
+        });
+    }
+
+    fn find_portraits(&self, ids: Vec<String>) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let background_session = Arc::clone(&self.background_session);
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let _permit = background_session.acquire().await.ok();
+            match session_reads::catalog::portraits(engine.session(), &ids).await {
+                Ok(portraits) => {
+                    let _ = events.send(Event::Portraits(portraits));
+                    waker.wake();
+                }
+                Err(error) => log::info!("could not read portraits: {error:?}"),
+            }
+        });
+    }
+
     fn read_download_songs(&self, uri: String, name: String) {
         let api = Arc::clone(&self.api);
         let made_for_you = Arc::clone(&self.made_for_you);

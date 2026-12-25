@@ -392,6 +392,25 @@ struct Listening {
     listened: std::time::Duration,
     playing_since: Option<Instant>,
     recorded: bool,
+    /// When it began.
+    began: jiff::Timestamp,
+    /// What the statistics keep of it; podcasts are left out of them.
+    song: Option<crate::stats::Song>,
+}
+
+impl Listening {
+    fn heard(&self) -> std::time::Duration {
+        self.listened
+            + self
+                .playing_since
+                .map(|since| since.elapsed())
+                .unwrap_or_default()
+    }
+}
+
+/// What the statistics keep of the song playing.
+fn heard_song(now: &NowPlaying) -> Option<crate::stats::Song> {
+    (!now.is_episode).then(|| (&crate::history::played_track(now)).into())
 }
 
 /// Where the play counts of one album or artist stand.
@@ -670,7 +689,12 @@ pub struct App {
     pub plays: crate::history::History,
     /// Writes settings, session and history off the UI thread.
     files: fastframe_file::Writer,
-    /// Current track timing used to decide when a play counts.
+    /// Every play with the time it was heard. See [`crate::stats`].
+    pub log: crate::stats::Log,
+    /// Genres and portraits of the artists in the log.
+    pub known_artists: crate::stats::artists::Known,
+    pub stats_view: crate::stats::report::View,
+    /// The song being heard and for how long.
     listening: Option<Listening>,
     pub recents: crate::model::CursorList<crate::api::models::PlayHistory>,
     /// The Recent tab's rows: what was played here and what
@@ -1252,6 +1276,7 @@ impl App {
         // settings beside it until migration binds that password in the store.
         settings.proxy_password_legacy |= dirs.proxy_secret_file().try_exists().unwrap_or(true);
         let plays = crate::history::History::load(&dirs.history_file());
+        let listening_dir = dirs.listening_dir();
         let tap = crate::vis::AudioTap::new();
         let eq = crate::eq::shared();
         if let Ok(mut shared) = eq.lock() {
@@ -1335,7 +1360,12 @@ impl App {
             .last_page
             .as_deref()
             .and_then(Page::decode)
-            .filter(|page| !matches!(page, Page::Settings | Page::Queue | Page::Downloads))
+            .filter(|page| {
+                !matches!(
+                    page,
+                    Page::Settings | Page::Queue | Page::Downloads | Page::Stats
+                )
+            })
             .unwrap_or(Page::Home);
 
         let palette = settings.fixed_palette().unwrap_or_else(Palette::dark);
@@ -1476,6 +1506,9 @@ impl App {
             home: HomeData::default(),
             plays,
             files: fastframe_file::Writer::new(),
+            log: crate::stats::Log::new(listening_dir),
+            known_artists: Default::default(),
+            stats_view: Default::default(),
             listening: None,
             recents: crate::model::CursorList::default(),
             recents_view: std::sync::Arc::from([]),
@@ -1680,6 +1713,7 @@ impl App {
         if let Some(folder) = app.settings.local_files_folder() {
             app.backend.send(Command::ScanLocalFiles(folder));
         }
+        app.backend.send(Command::ReadListening);
         // What was played here is on disk and needs nothing from the
         // network, so the tab has rows before Spotify has answered.
         app.rebuild_recents();
@@ -3189,6 +3223,25 @@ impl App {
                         self.settings_dirty = true;
                     }
                 }
+                Event::Listening(found) => {
+                    let (log, artists) = *found;
+                    self.log.receive(log, self.plays.plays());
+                    self.log.save(&self.files);
+                    self.known_artists.receive(artists);
+                }
+                Event::Genres { id, genres } => {
+                    self.known_artists.genres.insert(id, genres);
+                    self.known_artists.revision += 1;
+                }
+                Event::GenresDone { failed } => {
+                    self.known_artists.searching = false;
+                    self.known_artists.failed = failed;
+                    self.save_known_artists();
+                }
+                Event::Portraits(portraits) => {
+                    self.known_artists.portraits.extend(portraits);
+                    self.save_known_artists();
+                }
                 Event::DownloadTools(state) => {
                     self.downloads.tools = state;
                     self.start_downloads();
@@ -4056,6 +4109,11 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
+            Page::Stats => {
+                if !self.recents.loaded_once {
+                    self.load_recents(false);
+                }
+            }
             Page::Downloads | Page::Settings => {}
         }
     }
@@ -4220,7 +4278,7 @@ impl App {
         if state.track_sequence != self.local.track_sequence
             && matches!(self.target(), Target::Local)
         {
-            self.listening = None;
+            self.finish_listening();
         }
         let track_changed =
             state.track != self.local.track || state.track_sequence != self.local.track_sequence;
@@ -5530,6 +5588,38 @@ impl App {
         }
         self.need_download_tools();
         self.start_downloads();
+    }
+
+    /// Looks up the genres of the artists the statistics need them for, as
+    /// many at a time as the service takes without complaint.
+    fn find_genres(&mut self, mut artists: Vec<(String, String)>) {
+        let known = &mut self.known_artists;
+        if known.searching || known.failed || !self.network_reachable || artists.is_empty() {
+            return;
+        }
+        known.searching = true;
+        artists.truncate(crate::stats::artists::BATCH);
+        self.backend.send(Command::FindGenres(artists));
+    }
+
+    /// Looks up portraits over the playback session, once in a run for each.
+    fn find_portraits(&mut self, ids: Vec<String>) {
+        if !self.local_ready || !self.network_reachable {
+            return;
+        }
+        let asked = &mut self.known_artists.asked;
+        let new: Vec<String> = ids
+            .into_iter()
+            .filter(|id| asked.insert(id.clone()))
+            .collect();
+        if !new.is_empty() {
+            self.backend.send(Command::FindPortraits(new));
+        }
+    }
+
+    fn save_known_artists(&self) {
+        self.known_artists
+            .save(&self.dirs.known_artists_file(), &self.files);
     }
 
     fn need_download_tools(&mut self) {
@@ -7121,6 +7211,11 @@ impl App {
             Page::Queue => {
                 if self.network_reachable {
                     self.refresh_queue(true);
+                }
+            }
+            Page::Stats => {
+                if !self.recents.loaded_once {
+                    self.load_recents(false);
                 }
             }
             Page::Downloads => {}
@@ -9139,6 +9234,7 @@ impl App {
                     }
                     if let Ok(page) = &result {
                         self.note_recent_contexts(&page.items);
+                        self.log_reported_plays(&page.items);
                     }
                     let items = result
                         .as_ref()
@@ -11170,6 +11266,7 @@ impl App {
         } else {
             self.note_recent_contexts(&page.items);
         }
+        self.log_reported_plays(&page.items);
         self.recents.error = None;
         let short_page = (page.items.len() as u32) < limit;
         let cursor = page.cursors.as_ref().and_then(|c| c.before.clone());
@@ -14220,6 +14317,9 @@ impl App {
             }
             Action::SetSearchFilter(filter) => self.search.filter = filter,
             Action::SetTopPeriod(period) => self.set_top_period(period),
+            Action::SetStatsView(view) => self.stats_view = view,
+            Action::FindGenres(artists) => self.find_genres(artists),
+            Action::FindPortraits(ids) => self.find_portraits(ids),
             Action::FocusSearch => {
                 self.search.focus_requested = true;
                 if !matches!(self.page(), Page::Search) {
@@ -14753,6 +14853,9 @@ impl App {
                 self.storage_usage.invalidate();
                 self.plays.clear();
                 self.plays.save(&self.files, &self.dirs.history_file());
+                self.log.clear(&self.files);
+                self.known_artists = Default::default();
+                self.save_known_artists();
                 self.rebuild_recents();
                 self.toast(gettext(self.locale, "Play history cleared"));
             }
@@ -15679,6 +15782,9 @@ impl App {
         }
         for event in self.power.events() {
             use crate::power::Event;
+            if matches!(event, Event::EndingSession(_)) {
+                self.finish_listening();
+            }
             match event {
                 Event::Suspending(ack) | Event::EndingSession(ack) => {
                     self.save_state();
@@ -15817,25 +15923,28 @@ impl App {
         }
     }
 
-    /// Records a track after enough active listening time.
+    /// Times the song being heard, and records it after enough of it.
     ///
     /// Paused time and seeking do not count. Each track is recorded once.
     fn note_listening(&mut self) {
-        let Some(now) = self.now_playing_live() else {
-            self.listening = None;
+        let now = self.now_playing_live();
+        let heard = self.listening.as_ref().map(|listening| &listening.uri);
+        if heard != now.as_ref().map(|now| &now.uri) {
+            self.finish_listening();
+        }
+        let Some(now) = now else {
             return;
         };
-        let listening = match &mut self.listening {
-            Some(held) if held.uri == now.uri => held,
-            _ => {
-                self.listening = Some(Listening {
-                    uri: now.uri.clone(),
-                    listened: std::time::Duration::ZERO,
-                    playing_since: now.playing.then(Instant::now),
-                    recorded: false,
-                });
-                return;
-            }
+        let Some(listening) = &mut self.listening else {
+            self.listening = Some(Listening {
+                uri: now.uri.clone(),
+                listened: std::time::Duration::ZERO,
+                playing_since: now.playing.then(Instant::now),
+                recorded: false,
+                began: jiff::Timestamp::now(),
+                song: heard_song(&now),
+            });
+            return;
         };
         match (now.playing, listening.playing_since) {
             // Add the completed interval when playback pauses.
@@ -15846,22 +15955,35 @@ impl App {
             (true, None) => listening.playing_since = Some(Instant::now()),
             _ => {}
         }
-        if listening.recorded {
-            return;
-        }
-        let listened = listening.listened
-            + listening
-                .playing_since
-                .map(|since| since.elapsed())
-                .unwrap_or_default();
-        if listened < crate::history::counts_after(now.duration_ms) {
+        if listening.recorded || listening.heard() < crate::history::counts_after(now.duration_ms) {
             return;
         }
         listening.recorded = true;
+        // By now its cover and album have arrived.
+        listening.song = heard_song(&now);
         self.plays
             .record(crate::history::played_track(&now), jiff::Timestamp::now());
         self.plays.save(&self.files, &self.dirs.history_file());
         self.rebuild_recents();
+    }
+
+    /// The song is over: logs how long it was heard.
+    fn finish_listening(&mut self) {
+        let Some(listening) = self.listening.take() else {
+            return;
+        };
+        let heard = u32::try_from(listening.heard().as_millis()).unwrap_or(u32::MAX);
+        if let Some(song) = listening.song {
+            let began = listening.began.as_second();
+            self.log.add(&listening.uri, song, began, heard);
+            self.log.save(&self.files);
+        }
+    }
+
+    /// Adds the plays Spotify reports, which other devices made, to the log.
+    fn log_reported_plays(&mut self, plays: &[crate::api::models::PlayHistory]) {
+        self.log.import(plays);
+        self.log.save(&self.files);
     }
 
     /// Puts Spotifast in the Dock or takes it out, as Settings asks, on a
@@ -16204,6 +16326,7 @@ impl App {
             self.settings.winamp_window = true;
             self.settings_dirty = true;
         }
+        self.finish_listening();
         self.save_state();
         self.flush_files();
         self.backend.shutdown();
@@ -37149,6 +37272,62 @@ mod tests {
         }
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(state_dir);
+    }
+
+    /// The uncensored recording plays under the song's own address, so taking
+    /// over part way through neither ends the listen nor begins another.
+    #[test]
+    fn an_uncensored_recording_is_part_of_the_same_listen() {
+        let mut app = headless_app();
+        app.remote = None;
+        app.selected_device = None;
+        app.plays = crate::history::History::default();
+        app.log.receive(Default::default(), &[]);
+        let song = |uri: &str, uncensored: bool, sequence| LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track_sequence: sequence,
+            track: Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                title: "Song".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            uncensored_uri: uncensored.then(|| uri.into()),
+            ..Default::default()
+        };
+        let listen = |app: &mut App, seconds| {
+            let listening = app.listening.as_mut().unwrap();
+            let since = listening.playing_since.as_mut().unwrap();
+            *since -= Duration::from_secs(seconds);
+            app.note_listening();
+        };
+        app.handle_local(song("spotify:track:a", false, 1));
+        app.note_listening();
+        listen(&mut app, 40);
+        app.handle_local(song("spotify:track:a", true, 1));
+        app.note_listening();
+        listen(&mut app, 60);
+        assert_eq!(app.plays.plays().len(), 1);
+        assert!(app.log.listens().is_empty(), "it is still playing");
+
+        app.handle_local(song("spotify:track:b", false, 2));
+        app.note_listening();
+        assert_eq!(app.plays.plays().len(), 1);
+        let [listen_a] = app.log.listens() else {
+            panic!("{:?}", app.log.listens());
+        };
+        assert_eq!(&*listen_a.uri, "spotify:track:a");
+        let heard = listen_a.heard_ms.unwrap();
+        assert!((100_000..105_000).contains(&heard), "{heard}");
+
+        // What plays when the app closes is not lost, though it was too
+        // short to count as a play.
+        listen(&mut app, 10);
+        app.finish_listening();
+        assert_eq!(app.log.listens().len(), 2);
+        assert_eq!(app.plays.plays().len(), 1);
+        app.backend.shutdown();
     }
 
     #[test]

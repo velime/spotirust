@@ -171,6 +171,11 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
                     Action::Open(Page::Downloads),
                 ),
                 (
+                    Icon::ChartColumn,
+                    gettext(locale, "Listening stats"),
+                    Action::Open(Page::Stats),
+                ),
+                (
                     Icon::Settings,
                     gettext(locale, "Settings"),
                     Action::Open(Page::Settings),
@@ -255,6 +260,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .clicked()
                 {
                     app.actions.push(Action::Open(Page::TopSongs));
+                }
+                if disc(
+                    ui,
+                    &palette,
+                    Icon::ChartColumn,
+                    &gettext(locale, "Listening stats"),
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::Open(Page::Stats));
                 }
                 if disc(ui, &palette, Icon::Mic, &gettext(locale, "Lyrics")).clicked() {
                     app.actions.push(Action::ToggleLyricsPanel);

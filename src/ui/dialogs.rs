@@ -52,6 +52,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::CoverArt { .. } => {}
                 // Unreachable: returned early above. `super::palette` draws it.
                 Dialog::Palette => {}
+                Dialog::Credits(item) => super::lyrics::credits(app,ui,&item),
+                Dialog::ShyMedia(info) => super::shy_media::dialog(app,ui,&info),
                 Dialog::PersonalAppIntro => {
                     theme::text(ui, gettext(locale, "Register Spotifast with Spotify"), theme::bold(20.0), palette.text);
                     ui.add_space(12.0);

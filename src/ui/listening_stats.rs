@@ -27,6 +27,32 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     let locale = app.locale;
     let view = app.stats_view;
     let report = snapshot(app, ui, view);
+    let id = ui.make_persistent_id("stats-dashboard");
+    let dashboard = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(
+        report.history.is_empty()
+            && matches!(app.page(), Page::Stats)
+            && (app
+                .home
+                .recently_played
+                .get()
+                .is_some_and(|p| !p.is_empty())
+                || !app.recents.items.is_empty()
+                || !app.plays.plays().is_empty()),
+    );
+    ui.horizontal_wrapped(|ui| {
+        for (on, label) in [
+            (true, "Listening Stats · История"),
+            (false, "Статистика клиента"),
+        ] {
+            if theme::pill_button(ui, &palette, label, on == dashboard).clicked() {
+                ui.data_mut(|d| d.insert_temp(id, on));
+            }
+        }
+    });
+    if dashboard {
+        super::stats_dashboard::show(app, ui);
+        return;
+    }
     look_up(app, view.tab, &report);
     ui.add_space(12.0);
     header(app, ui, view);

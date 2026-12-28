@@ -143,6 +143,8 @@ pub enum Page {
     Stats,
     /// The DJ and the set it plays.
     Dj,
+    Extensions,
+    Lyrics,
     Settings,
 }
 
@@ -168,6 +170,8 @@ impl Page {
             Page::Downloads => "downloads".into(),
             Page::Stats => "stats".into(),
             Page::Dj => "dj".into(),
+            Page::Extensions => "extensions".into(),
+            Page::Lyrics => "lyrics".into(),
             Page::Settings => "settings".into(),
         }
     }
@@ -187,6 +191,8 @@ impl Page {
             "downloads" => Page::Downloads,
             "stats" => Page::Stats,
             "dj" => Page::Dj,
+            "extensions" => Page::Extensions,
+            "lyrics" => Page::Lyrics,
             "settings" => Page::Settings,
             other => {
                 let (kind, id) = other.split_once(':')?;
@@ -1258,6 +1264,8 @@ pub struct DragEntry {
 
 #[derive(Clone, Debug)]
 pub enum Dialog {
+    Credits(Box<crate::api::models::PlayableItem>),
+    ShyMedia(Box<crate::ui::shy_media::TrackInfo>),
     /// A page's header cover, enlarged. Clicking anywhere or Esc closes it.
     CoverArt {
         /// The largest artwork Spotify has.

@@ -1106,12 +1106,12 @@ fn panel_controls(
         ui,
         &palette,
         Icon::Mic,
-        app.show_lyrics_panel,
+        matches!(app.page(), Page::Lyrics) || app.lyrics_fullscreen.is_some(),
         &gettext(app.locale, "Lyrics"),
     )
     .clicked()
     {
-        app.actions.push(Action::ToggleLyricsPanel);
+        super::lyrics::toggle(app);
     }
     // The volume slider takes exactly the room these leave, so rounding to
     // whole pixels must not cost a button at some widths.

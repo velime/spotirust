@@ -45,7 +45,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // The feature, chips and quick access have their own vertical rhythm.
     let gap = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
-    spotlight::show(app, ui);
+    if ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::unique("show-spotlight")))
+        .unwrap_or(false)
+    {
+        spotlight::show(app, ui);
+    }
     let feed = filters(app, ui);
     ui.add_space(16.0);
     if matches!(feed, Feed::Podcasts | Feed::Audiobooks) {
@@ -300,8 +306,14 @@ fn quick_access_tiles(app: &App, feed: Feed) -> Vec<Tile> {
             tiles.push(tile);
         }
     }
+    // Keep the most recent contexts, then reserve space for saved playlists.
+    let later = tiles.split_off(tiles.len().min(2));
+    seen = tiles.iter().map(|t| t.page.clone()).collect();
     let library = app.library.playlists.get().into_iter().flatten();
-    for tile in std::iter::once(liked_tile()).chain(library.map(playlist_tile)) {
+    for tile in std::iter::once(liked_tile())
+        .chain(library.map(playlist_tile))
+        .chain(later)
+    {
         if tiles.len() == TILES {
             break;
         }

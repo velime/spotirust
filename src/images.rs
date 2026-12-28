@@ -227,6 +227,10 @@ impl ArtLoader {
     /// size, and the oldest artwork above the memory limit, with every
     /// scaled copy of it on the GPU.
     pub fn evict(&self, ctx: &egui::Context) {
+        self.trim(ctx, HELD_BYTES);
+    }
+
+    pub(crate) fn trim(&self, ctx: &egui::Context, budget: usize) {
         let superseded = superseded(
             &mut self
                 .inner
@@ -263,7 +267,7 @@ impl ArtLoader {
                     Entry::Pending => {}
                 }
             }
-            failed.extend(over_budget(held, HELD_BYTES));
+            failed.extend(over_budget(held, budget));
             failed
         };
         for url in letting_go {

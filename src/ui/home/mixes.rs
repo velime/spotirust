@@ -11,8 +11,52 @@ const HEIGHT: f32 = CARD + 52.0;
 
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
     let palette = app.palette;
-    match app.home.made_for_you.clone() {
-        Loadable::Loaded(playlists) => shelf(app, ui, "made-for-you", &playlists, true),
+    let saved = app.library.playlists.get().into_iter().flatten();
+    let mut personal = app.home.made_for_you.get().cloned().unwrap_or_default();
+    let mut top = app.home.top_mixes.get().cloned().unwrap_or_default();
+    let mut ids = personal
+        .iter()
+        .chain(&top)
+        .map(|p| p.id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    for playlist in saved {
+        if ids.contains(&playlist.id) {
+            continue;
+        }
+        let name = playlist.name.to_lowercase();
+        let daily = [
+            "daily mix",
+            "микс дня",
+            "радар новинок",
+            "release radar",
+            "discover weekly",
+            "открытия недели",
+            "on repeat",
+            "на повторе",
+            "repeat rewind",
+        ]
+        .iter()
+        .any(|key| name.contains(key));
+        let mix = name.contains("mix") || name.contains("микс");
+        if !daily && !mix {
+            continue;
+        }
+        ids.insert(playlist.id.clone());
+        if daily {
+            personal.push(playlist.clone());
+        } else {
+            top.push(playlist.clone());
+        }
+    }
+    let display = if personal.is_empty() || matches!(app.home.made_for_you, Loadable::Loading) {
+        app.home.made_for_you.clone()
+    } else {
+        Loadable::Loaded(personal)
+    };
+    match display {
+        Loadable::Loaded(playlists) => {
+            shelf(app, ui, "made-for-you", &playlists, true);
+        }
         Loadable::Failed(error) => {
             theme::section_title(ui, &palette, &gettext(app.locale, "Made for you"));
             widgets::error_row(ui, app, &error, Some(Page::Home));
@@ -32,14 +76,25 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         }
     }
 
-    if let Some(playlists) = app
-        .home
-        .top_mixes
-        .get()
-        .filter(|list| !list.is_empty())
-        .cloned()
+    if !top.is_empty() {
+        shelf(app, ui, "top-mixes", &top, false);
+    }
+    if app.home.made_for_you.get().is_none_or(|v| v.is_empty())
+        || app.home.top_mixes.get().is_none_or(|v| v.is_empty())
     {
-        shelf(app, ui, "top-mixes", &playlists, false);
+        let local: Vec<_> = app
+            .library
+            .playlists
+            .get()
+            .into_iter()
+            .flatten()
+            .filter(|p| !ids.contains(&p.id))
+            .take(20)
+            .cloned()
+            .collect();
+        if !local.is_empty() {
+            shelf(app, ui, "personal-library", &local, false);
+        }
     }
 }
 
@@ -51,23 +106,27 @@ fn heading(app: &App, ui: &mut Ui, id: &str, personal: bool, count: usize) -> bo
         .as_ref()
         .map(|user| user.name())
         .filter(|name| !name.is_empty());
-    let title = match (personal, name) {
-        (true, Some(name)) => {
-            let (line, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
-            crate::bidi::paint_line(
-                ui.painter(),
-                line.left(),
-                line.right(),
-                line.center().y,
-                &gettext(locale, "Made for you,"),
-                theme::medium(12.0),
-                palette.text,
-            );
-            std::borrow::Cow::Borrowed(name)
+    let title = if id == "personal-library" {
+        std::borrow::Cow::Borrowed("Твои плейлисты")
+    } else {
+        match (personal, name) {
+            (true, Some(name)) => {
+                let (line, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+                crate::bidi::paint_line(
+                    ui.painter(),
+                    line.left(),
+                    line.right(),
+                    line.center().y,
+                    &gettext(locale, "Made for you,"),
+                    theme::medium(12.0),
+                    palette.text,
+                );
+                std::borrow::Cow::Borrowed(name)
+            }
+            (true, None) => gettext(locale, "Made for you"),
+            (false, _) => gettext(locale, "Your top mixes"),
         }
-        (true, None) => gettext(locale, "Made for you"),
-        (false, _) => gettext(locale, "Your top mixes"),
     };
     let key = ui.make_persistent_id((id, "expanded"));
     let mut expanded = ui

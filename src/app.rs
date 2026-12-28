@@ -1639,6 +1639,9 @@ impl App {
         let session = SessionState::load(&dirs.session_file());
         backend
             .soloist_output_volume
+            .set_cable(settings.soloist_cable);
+        backend
+            .soloist_output_volume
             .set(session.soloist_output_volume.unwrap_or(100));
         if let Some(volume) = session.soloist_volume {
             backend.soloist_output_volume.remember(volume);
@@ -1690,7 +1693,7 @@ impl App {
             .filter(|page| {
                 !matches!(
                     page,
-                    Page::Settings | Page::Queue | Page::Downloads | Page::Stats | Page::Dj
+                    Page::Settings | Page::Queue | Page::Downloads | Page::Stats | Page::Dj | Page::Lyrics | Page::Extensions
                 )
             })
             .unwrap_or(Page::Home);
@@ -2616,7 +2619,10 @@ impl App {
 
     /// The built-in sink or an audible processing route from our Soloist child.
     pub fn audio_processing_available(&self) -> bool {
-        !self.settings.soloist_enabled || (self.soloist_audio && !cfg!(target_os = "windows"))
+        !self.settings.soloist_enabled
+            || (self.soloist_audio
+                && (!cfg!(target_os = "windows")
+                    || self.backend.soloist_output_volume.cable_active()))
     }
 
     /// Windows process capture can observe audio without processing its output.
@@ -4498,7 +4504,10 @@ impl App {
                         }
                         if matches!(self.lyrics, Loadable::Loaded(None) | Loadable::Failed(_)) {
                             self.lyrics = Loadable::NotLoaded;
-                            if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+                            if self.show_lyrics_panel
+                                || self.lyrics_fullscreen.is_some()
+                                || matches!(self.page(), Page::Lyrics)
+                            {
                                 self.request_lyrics();
                             }
                         }
@@ -4782,7 +4791,7 @@ impl App {
                     self.load_recents(false);
                 }
             }
-            Page::Downloads | Page::Settings | Page::Dj => {}
+            Page::Downloads | Page::Settings | Page::Dj | Page::Lyrics | Page::Extensions => {}
         }
     }
 
@@ -5566,7 +5575,10 @@ impl App {
         {
             self.refresh_queue(true);
         }
-        if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+        if self.show_lyrics_panel
+            || self.lyrics_fullscreen.is_some()
+            || matches!(self.page(), Page::Lyrics)
+        {
             // Fullscreen shows lyrics without the panel flag when the
             // queue column is open; a track change must refresh them.
             self.request_lyrics();
@@ -5943,7 +5955,12 @@ impl App {
         if self.last_eviction.elapsed() > EVICT_EVERY {
             self.last_eviction = now;
             self.eviction_owed = false;
-            self.backend.art().evict(ctx);
+            let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+            let budget = crate::ui::extensions::art_budget(
+                self.settings.memory_sentry,
+                self.window_hidden || !focused,
+            );
+            self.backend.art().trim(ctx, budget);
             self.evict_stale_pages();
         } else {
             self.eviction_owed = true;
@@ -8024,6 +8041,12 @@ impl App {
             }
             Page::Downloads | Page::Dj => {}
             Page::Settings => self.refresh_autostart(),
+            Page::Lyrics => {
+                self.lyrics_line_shown = None;
+                self.lyrics_following = true;
+                self.request_lyrics();
+            }
+            Page::Extensions => {}
         }
     }
 
@@ -10549,13 +10572,23 @@ impl App {
                 if generation != self.home.made_for_you_generation {
                     return;
                 }
-                let changed = result.is_ok();
+                // A failed or empty refresh must not erase the last real shelves for this account.
+                let preserve = self.home.made_for_you_personalized
+                    && self.home.made_for_you.get().is_some_and(|p| !p.is_empty())
+                    && (!personalized || result.as_ref().is_ok_and(|p| p.is_empty()));
+                let changed = result.is_ok() && !preserve;
                 self.home.refresh_failed |= !changed;
                 if changed {
                     self.home.made_for_you_personalized = personalized;
                 }
-                self.home.made_for_you.refresh(result);
-                self.home.top_mixes.refresh(top_mixes);
+                if !preserve {
+                    self.home.made_for_you.refresh(result);
+                }
+                if !(top_mixes.as_ref().is_ok_and(|p| p.is_empty())
+                    && self.home.top_mixes.get().is_some_and(|p| !p.is_empty()))
+                {
+                    self.home.top_mixes.refresh(top_mixes);
+                }
                 if self.home.made_for_you_loading {
                     self.home.made_for_you_loading = false;
                     self.home_answered(changed);
@@ -17012,9 +17045,6 @@ impl App {
             Action::FindPortraits(ids) => self.find_portraits(ids),
             Action::FocusSearch => {
                 self.search.focus_requested = true;
-                if !matches!(self.page(), Page::Search) {
-                    self.open(Page::Search);
-                }
             }
             Action::LoadMore(page) => self.load_more(page),
             Action::LoadWindow { page, position } => self.load_window(page, position),

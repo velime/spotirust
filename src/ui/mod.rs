@@ -9,6 +9,7 @@ mod dialogs;
 pub(crate) mod dj;
 pub mod downloads;
 pub mod equalizer;
+pub(crate) mod extensions;
 pub(crate) mod friends;
 pub mod home;
 mod keys;
@@ -26,9 +27,12 @@ pub mod radio;
 pub mod search;
 pub mod settings;
 pub mod show;
+pub mod shy_media;
 pub mod sidebar;
 pub mod skin_cards;
 mod soloist;
+mod stats_dashboard;
+mod suggestions;
 pub mod topbar;
 mod update;
 pub mod widgets;
@@ -123,7 +127,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if app.show_friends_panel {
             friends::side_panel(app, ui);
         }
+        let area = ui.available_rect_before_wrap();
         central(app, ui);
+        if !app.show_lyrics_panel && !app.show_queue_panel && !app.show_friends_panel {
+            lyrics::reopen(app, ui, area);
+        }
     }
     keep_room_for_panels(app, ctx);
     // The same overlays the immersive branch draws. Both call this one
@@ -361,6 +369,12 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let page = app.page().clone();
+            ui.data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique("hide-saved-heart"),
+                    page == Page::LikedSongs,
+                )
+            });
             let overview = matches!(
                 page,
                 Page::Home
@@ -370,6 +384,8 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                     | Page::Downloads
                     | Page::Stats
                     | Page::Dj
+                    | Page::Extensions
+                    | Page::Lyrics
             );
             // The wash belongs to the page's hero, so it scrolls away with
             // it. The page's offset is known once it has been laid out, so
@@ -416,16 +432,24 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 area,
                 egui::Vec2b::new(false, true),
                 |ui| {
-                    let gutter = if page == Page::Home {
+                    let gutter = if matches!(page, Page::Home | Page::LikedSongs | Page::Album(_)) {
                         (ui.available_width() * 0.038).round().clamp(16.0, 40.0) as i8
                     } else {
-                        widgets::PAGE_PADDING as i8
+                        if matches!(page, Page::Artist(_)) {
+                            16
+                        } else {
+                            widgets::PAGE_PADDING as i8
+                        }
                     };
                     Frame::new()
                         .inner_margin(Margin {
                             left: gutter,
                             right: gutter,
-                            top: 16,
+                            top: if matches!(page, Page::Artist(_)) {
+                                0
+                            } else {
+                                16
+                            },
                             bottom: 48,
                         })
                         .show(ui, |ui| {
@@ -449,6 +473,8 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Downloads => downloads::page(app, ui),
                                 Page::Stats => listening_stats::page(app, ui),
                                 Page::Dj => dj::page(app, ui),
+                                Page::Extensions => extensions::show(app, ui),
+                                Page::Lyrics => lyrics::page(app, ui),
                                 Page::Settings => settings::show(app, ui),
                             }
                         });

@@ -13,6 +13,14 @@ pub const BUTTON_RECT_ID: &str = "equalizer-button-rect";
 const POPUP_WIDTH: f32 = 484.0;
 
 /// The popup over the player bar's equalizer button.
+#[cfg(all(windows, feature = "soloist-native-audio"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CableCheck {
+    Pending,
+    Ready,
+    Failed,
+}
+
 pub fn popup(app: &mut App, ctx: &egui::Context) {
     if !app.show_equalizer {
         return;
@@ -51,6 +59,48 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                     }
                 });
                 ui.add_space(6.0);
+                #[cfg(all(windows,feature="soloist-native-audio"))]
+                if app.settings.soloist_enabled {
+                    let chosen=app.settings.soloist_cable;
+                    let message=if chosen && available {"Soloist · VB-CABLE → эквалайзер → основной выход Windows"}
+                    else if chosen {"При воспроизведении на этом Soloist звук пойдёт через VB-CABLE. Если нет сигнала, проверь устройство вывода или верни прямой звук."}
+                    else {"Для обработки звука Soloist нужен свободный VB-CABLE. Программы, слушающие CABLE Output, смогут слышать музыку. Отключи мониторинг кабеля, чтобы избежать эха. Soloist перезапустится."};
+                    theme::paragraph(ui,message,palette.secondary);
+                    // A device probe can take several frames on a busy endpoint.
+                    let key = egui::Id::unique("eq-cable-check");
+                    let state = ctx.data(|d| d.get_temp::<CableCheck>(key));
+                    let mut switch = false;
+                    if state == Some(CableCheck::Ready) {
+                        switch = !chosen;
+                    } else if state == Some(CableCheck::Pending) {
+                        theme::paragraph(ui, "Проверяю устройства…", palette.secondary);
+                    } else if theme::pill_button(ui,&palette,if chosen {"Вернуть прямой звук"} else {"Подключить VB-CABLE"}, false).clicked() {
+                        if chosen {
+                            switch = true;
+                        } else {
+                            ctx.data_mut(|d| d.insert_temp(key, CableCheck::Pending));
+                            let gui = ctx.clone();
+                            std::thread::spawn(move || {
+                                let result = if crate::soloist::cable_available() { CableCheck::Ready } else { CableCheck::Failed };
+                                gui.data_mut(|d| d.insert_temp(key, result));
+                                gui.request_repaint();
+                            });
+                        }
+                    }
+                    if switch {
+                        app.settings.soloist_cable = !chosen;
+                        app.backend.soloist_output_volume.set_cable(!chosen);
+                        app.soloist_prefs_changed = Some(std::time::Instant::now());
+                        app.actions.push(Action::SettingsChanged);
+                    }
+                    if switch || state == Some(CableCheck::Ready) {
+                        ctx.data_mut(|d| d.remove::<CableCheck>(key));
+                    }
+                    if state == Some(CableCheck::Failed) {
+                        theme::paragraph(ui,"Не удалось открыть CABLE Input или основной выход Windows. Выбери наушники или колонки основным выходом.",palette.secondary);
+                    }
+                    if !available{return;}
+                }
                 if !available {
                     // Settings leaves the section out then, so this is the
                     // only place that says why.
@@ -73,7 +123,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                 }
                 // The sliders first, as the presets fill many rows and are
                 // what may scroll in a low window.
-                let room = (position.y - screen.top() - 70.0).max(120.0);
+                let room = (position.y - screen.top() - if app.settings.soloist_enabled {156.0} else {70.0}).max(120.0);
                 egui::ScrollArea::vertical()
                     .min_scrolled_height(room)
                     .max_height(room)

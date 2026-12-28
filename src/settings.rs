@@ -308,6 +308,12 @@ pub struct Settings {
     pub volume: u16,
     /// Whether the library sidebar is visible.
     pub sidebar_visible: bool,
+    pub memory_sentry: u8,
+    pub soloist_cable: bool,
+    pub shy_quality: u16,
+    pub lyrics_delay: i32,
+    pub lyrics_size: u8,
+    pub lyrics_plain: bool,
     /// The playing album's art docked large at the sidebar's bottom.
     pub art_expanded: bool,
     /// Use compact single-line rows without cover art in the sidebar.
@@ -509,6 +515,12 @@ impl Default for Settings {
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
             volume: (u16::MAX as u32 * 70 / 100) as u16,
             sidebar_visible: true,
+            memory_sentry: 1,
+            soloist_cable: false,
+            shy_quality: 320,
+            lyrics_size: 24,
+            lyrics_delay: 0,
+            lyrics_plain: false,
             art_expanded: false,
             sidebar_compact: false,
             sidebar_grid: false,

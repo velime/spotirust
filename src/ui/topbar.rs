@@ -177,6 +177,12 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
                 gettext(locale, "Show sidebar (Ctrl+B)")
             };
             for (icon, label, action) in [
+                (
+                    Icon::Settings,
+                    "Расширения".into(),
+                    Action::Open(Page::Extensions),
+                ),
+                (Icon::Mic, "Lyrics".into(), Action::Open(Page::Lyrics)),
                 (Icon::PanelLeft, toggle, Action::ToggleSidebar),
                 (
                     Icon::Shrink,
@@ -253,60 +259,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(21.0);
             ui.spacing_mut().item_spacing.x = 8.0;
             if width >= 1100.0 {
-                if disc(
+                let memory = disc(
                     ui,
                     &palette,
                     Icon::Keyboard,
-                    &gettext(locale, "Keyboard shortcuts"),
-                )
-                .clicked()
-                {
-                    app.actions
-                        .push(Action::ShowDialog(crate::model::Dialog::Shortcuts));
-                }
-                if app.visualizers_available() {
-                    if disc(
-                        ui,
-                        &palette,
-                        Icon::AudioLines,
-                        &gettext(locale, "MilkDrop visualiser (Ctrl+Shift+K)"),
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::ToggleWinampMilkdrop);
-                    }
-                } else if disc(
-                    ui,
-                    &palette,
-                    Icon::AudioLines,
-                    &gettext(locale, "Your top songs"),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::Open(Page::TopSongs));
-                }
-                if disc(
-                    ui,
-                    &palette,
-                    Icon::ChartColumn,
-                    &gettext(locale, "Listening stats"),
-                )
-                .clicked()
-                {
+                    "Memory Sentry · Использование памяти",
+                );
+                egui::Popup::menu(&memory).show(|ui| {
+                    ui.set_width(252.);
+                    super::extensions::memory(app, ui);
+                });
+                if disc(ui, &palette, Icon::AudioLines, "Listening Stats").clicked() {
                     app.actions.push(Action::Open(Page::Stats));
                 }
-                if disc(ui, &palette, Icon::Mic, &gettext(locale, "Lyrics")).clicked() {
-                    app.actions.push(Action::ToggleLyricsPanel);
-                }
-                if disc(
-                    ui,
-                    &palette,
-                    Icon::Library,
-                    &gettext(locale, "Your Library"),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::ToggleSidebar);
+                if disc(ui, &palette, Icon::Mic, "Lyrics · Текст песни").clicked() {
+                    super::lyrics::toggle(app);
                 }
             } else if !app.settings.sidebar_visible
                 && nav_button(
@@ -436,31 +403,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &gettext(locale, "What do you want to play?"),
                 search_width,
             );
-            // Clear empties the field and hands it focus in the same frame.
-            // Neither should leave the page: only typing a query does.
-            let cleared = app.search.query.is_empty() && !before.is_empty();
-            if response.gained_focus() && !cleared && !matches!(app.page(), Page::Search) {
-                app.actions.push(Action::Open(Page::Search));
-            }
             if app.search.query != before {
-                // Typing over a selection, or emptying the field, starts a
-                // new query rather than editing the last one.
                 if selected || app.search.query.is_empty() {
                     app.actions.push(Action::EndSearchRun);
                 }
-                app.search.typed_at = Some(std::time::Instant::now());
-                if !cleared && !matches!(app.page(), Page::Search) {
-                    app.actions.push(Action::Open(Page::Search));
-                }
+                app.search.typed_at = None;
             }
-            if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                let query = app.search.query.clone();
-                app.actions.push(Action::Search(query));
-            }
-            if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                response.surrender_focus();
-            }
-
+            super::suggestions::show(
+                app,
+                ui,
+                &response,
+                search_x,
+                search_width,
+                app.search.query != before,
+            );
             if search_width >= 240.0 {
                 let x = search_x + search_width - 53.0;
                 let cy = ui.max_rect().center().y;

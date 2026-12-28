@@ -17,6 +17,7 @@ use super::collection::{
     songs_and_duration, table, table_items_hit, total_duration,
 };
 use super::widgets::{self, TrackRow};
+use crate::api::models::{Album, Track};
 
 /// Draws the artist page and keeps discography loading placeholders in place.
 pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
@@ -30,17 +31,43 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
         super::loading_preview(ui.ctx(), id, &page.artist, || app.known_artist(id).cloned());
     let palette = app.palette;
     let locale = app.locale;
-    match &page.artist {
+    let cached = if matches!(page.artist, Loadable::Failed(_)) {
+        app.known_artist(id).cloned().map(Loadable::Loaded)
+    } else {
+        None
+    };
+    match cached.as_ref().unwrap_or(&page.artist) {
         Loadable::Loaded(artist) => {
             artist_hero(app, ui, artist, preview.as_deref());
+            if let Loadable::Failed(error) = &page.artist {
+                widgets::error_row(ui, app, error, Some(Page::Artist(id.to_string())));
+            }
             artist_actions(app, ui, artist);
             // The same overview supplies both play counts and the upcoming release.
             app.actions
                 .push(Action::RequestPlayCounts(artist.uri.clone()));
-            // Popular.
-            theme::section_title(ui, &palette, &gettext(locale, "Popular"));
-            ui.add_space(4.0);
-            match &page.top_tracks {
+            let fallback = if matches!(&page.top_tracks, Loadable::Failed(_)) || cached.is_some() {
+                local_tracks(app, id)
+            } else {
+                Vec::new()
+            };
+            let local = (!fallback.is_empty()).then_some(Loadable::Loaded(fallback));
+            if local.is_some() {
+                theme::section_title(ui, &palette, "Из твоей медиатеки и истории");
+            } else {
+                theme::section_title(ui, &palette, &gettext(locale, "Popular"));
+                ui.add_space(4.0);
+            }
+            if local.is_some()
+                && let Loadable::Failed(error) = &page.top_tracks
+            {
+                theme::subtle(
+                    ui,
+                    &palette,
+                    &widgets::sanitize_error_message(error, locale),
+                );
+            }
+            match local.as_ref().unwrap_or(&page.top_tracks) {
                 Loadable::Loaded(tracks) if !tracks.is_empty() => {
                     let uris: Arc<[String]> = tracks
                         .iter()
@@ -143,7 +170,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
             }
 
             // Discography.
-            theme::section_title(ui, &palette, &gettext(locale, "Discography"));
+            theme::section_title(
+                ui,
+                &palette,
+                &gettext(
+                    locale,
+                    if locale == Locale::Russian {
+                        "Music"
+                    } else {
+                        "Discography"
+                    },
+                ),
+            );
             ui.add_space(6.0);
             let labels: Vec<_> = DiscographyFilter::ALL
                 .iter()
@@ -164,13 +202,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
             // Its cards disappear immediately so they always match the chip.
             let height_id = ui.make_persistent_id(("discography-height", id));
             let list = page.albums.get(page.filter.groups());
-            let loading = list.is_none_or(|list| !list.loaded_once && list.error.is_none());
+            let loading = cached.is_none()
+                && list.is_none_or(|list| !list.loaded_once && list.error.is_none());
+            let mut local_releases = if cached.is_some()
+                || list.is_some_and(|l| l.error.is_some() && l.items.is_empty())
+            {
+                cached_albums(app, id)
+            } else {
+                vec![]
+            };
+            if page.filter != DiscographyFilter::All {
+                local_releases.retain(|a| a.album_type.as_deref() == Some(page.filter.groups()));
+            }
             let previous = ui
                 .ctx()
                 .data(|data| data.get_temp::<(f32, usize)>(height_id));
             let discography = ui.scope(|ui| {
                 if loading {
                     ui.set_min_height(previous.map_or(0.0, |(height, _)| height));
+                }
+                if !local_releases.is_empty() {
+                    releases(app, ui, &local_releases, "Сохранённые и недавние релизы");
+                    if let Some(err) = list.and_then(|l| l.error.as_deref()) {
+                        theme::subtle(ui, &palette, &widgets::sanitize_error_message(err, locale));
+                    }
+                    return local_releases.len();
+                }
+                if cached.is_some() && list.is_none() {
+                    theme::subtle(ui, &palette, "Известных релизов пока нет");
+                    return 0;
                 }
                 match list {
                     Some(list) if !loading => {
@@ -898,6 +958,97 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Optio
             round: true,
         },
     );
+}
+
+fn local_tracks(app: &App, id: &str) -> Vec<Track> {
+    let mut seen = std::collections::HashSet::new();
+    app.home
+        .top_tracks
+        .get()
+        .into_iter()
+        .flatten()
+        .chain(
+            app.plays
+                .plays()
+                .iter()
+                .chain(app.recents.items.iter())
+                .chain(app.home.recently_played.get().into_iter().flatten())
+                .map(|r| &r.track),
+        )
+        .chain(app.library.liked.items.iter().map(|s| &s.track))
+        .chain(app.track_cache.values())
+        .filter(|t| {
+            t.artists.iter().any(|a| a.id.as_deref() == Some(id))
+                && !t.uri.is_empty()
+                && seen.insert(&t.uri)
+        })
+        .take(100)
+        .cloned()
+        .collect()
+}
+pub(super) fn cached_albums(app: &App, id: &str) -> Vec<Album> {
+    let tracks = local_tracks(app, id);
+    let mut seen = std::collections::HashSet::new();
+    let mut albums: Vec<_> = app
+        .library
+        .albums
+        .items
+        .iter()
+        .map(|a| &a.album)
+        .chain(app.home.new_releases.get().into_iter().flatten())
+        .chain(app.album_pages.values().filter_map(|a| a.album.get()))
+        .chain(
+            app.artist_pages
+                .get(id)
+                .into_iter()
+                .flat_map(|p| p.albums.values())
+                .flat_map(|list| list.items.iter()),
+        )
+        .chain(tracks.iter().filter_map(|t| t.album.as_ref()))
+        .filter(|a| {
+            !a.id.is_empty()
+                && a.artists
+                    .iter()
+                    .any(|artist| artist.id.as_deref() == Some(id))
+                && seen.insert(&a.id)
+        })
+        .cloned()
+        .collect();
+    albums.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+    albums
+}
+pub(super) fn releases(app: &mut App, ui: &mut egui::Ui, albums: &[Album], title: &str) {
+    if albums.is_empty() {
+        return;
+    }
+    let p = app.palette;
+    widgets::shelf(ui, &p, app.locale, "local-discography", title, |ui| {
+        for a in albums.iter().take(20) {
+            let label = format!(
+                "{} · {}",
+                a.year().unwrap_or_default(),
+                app.album_kind_label(a)
+            );
+            let card = widgets::card(
+                ui,
+                app,
+                pick_image(&a.images, 320),
+                &a.name,
+                &label,
+                widgets::CardCover::square(false),
+            );
+            if card.clicked {
+                app.actions.push(Action::Open(Page::Album(a.id.clone())));
+            }
+            if card.play {
+                app.actions.push(Action::PlayContext {
+                    uri: a.uri.clone(),
+                    offset_uri: None,
+                    offset_index: None,
+                });
+            }
+        }
+    });
 }
 
 /// Monthly listeners, which Spotify's playback session reads with the

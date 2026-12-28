@@ -3532,6 +3532,7 @@ mod tests {
         };
 
         let (ctx, mut app) = accessible_app("lyrics-cover-links");
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("lyrics-art"), true));
         apply_flags(&mut app, None, Some("lyrics-fullscreen-view"));
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
@@ -3574,6 +3575,7 @@ mod tests {
         use egui::accesskit::Role;
 
         let (ctx, mut app) = accessible_app("local-cover-text");
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("lyrics-art"), true));
         apply_flags(&mut app, None, Some("lyrics-fullscreen-view"));
         app.local.track = Some(crate::player::LocalTrack {
             uri: "spotify:local:Kasia:Kitchen Sessions:Kitchen Demo:180".into(),
@@ -4900,6 +4902,10 @@ mod tests {
         accessible_frame(&ctx, &mut app, vec![egui::Event::Text("Rework".into())]);
         accessible_frame(&ctx, &mut app, vec![]);
         assert_eq!(app.search.query, "Rework");
+        assert!(matches!(app.page(), Page::Home));
+        assert!(app.search.typed_at.is_none());
+        accessible_frame(&ctx, &mut app, vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)]);
+        accessible_frame(&ctx, &mut app, vec![]);
         assert!(matches!(app.page(), Page::Search));
         app.backend.shutdown();
     }
@@ -6007,6 +6013,7 @@ mod tests {
     fn immersive_app(name: &str) -> (egui::Context, App) {
         use crate::milkdrop::pane::Picture;
         let (ctx, mut app) = accessible_app(name);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("lyrics-art"), true));
         app.backend.set_offline(true);
         populate(&mut app);
         app.show_lyrics_panel = true;
@@ -6169,6 +6176,7 @@ mod tests {
     fn only_a_click_on_nothing_switches_the_lyrics_backdrop() {
         use egui::PointerButton::Primary;
         let (ctx, mut app) = accessible_app("lyrics-backdrop-click");
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("lyrics-art"), true));
         app.backend.set_offline(true);
         populate(&mut app);
         app.show_lyrics_panel = true;
@@ -7300,7 +7308,11 @@ mod tests {
         let text = view_frame(&ctx, &mut app, vec![], popup);
         assert!(
             text.iter()
-                .any(|(text, _)| text.contains("turn off Soloist in Settings")),
+                .any(|(text, _)| text.contains(if cfg!(all(windows, feature = "soloist-native-audio")) {
+                    "Подключить VB-CABLE"
+                } else {
+                    "turn off Soloist in Settings"
+                })),
             "{text:?}"
         );
         app.settings.soloist_enabled = false;
@@ -10543,6 +10555,7 @@ mod tests {
             ("lyrics-fullscreen-instrumental", false),
         ] {
             let (ctx, mut app) = accessible_app(surface);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("lyrics-art"), true));
             apply_flags(&mut app, None, Some(surface));
             let mut shapes = Vec::new();
             for frame in 0..30 {
@@ -10600,6 +10613,7 @@ mod tests {
             ),
         ] {
             let (ctx, mut app) = accessible_app("lyrics-centred-while-loading");
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("lyrics-art"), true));
             apply_flags(&mut app, None, Some("lyrics-fullscreen-view"));
             app.lyrics = state;
             let mut shapes = Vec::new();

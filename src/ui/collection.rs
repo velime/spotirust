@@ -53,7 +53,7 @@ pub(super) struct HeroImages<'a> {
 }
 
 /// The larger of the hero's two cover sizes.
-const HERO_ART: f32 = 212.0;
+const HERO_ART: f32 = 232.0;
 
 /// The artwork widths a page header asks for on this display: its own
 /// cover, and the card's, which the page was likely opened from and so is
@@ -104,9 +104,12 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
         .images
         .thumbnail
         .and_then(|uri| app.softened_covers.texture(ui.ctx(), &art, uri));
-    ui.add_space(12.0);
+    let large = (hero.liked || hero.album_uri.is_some())
+        && ui.available_width() > 720.
+        && ui.ctx().content_rect().height() >= 820.;
+    ui.add_space(if large { 38. } else { 12. });
     let cover_size = if ui.available_width() > 720.0 {
-        HERO_ART
+        if large { HERO_ART } else { 212. }
     } else {
         160.0
     };
@@ -223,7 +226,7 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                             }
                             response
                         }
-                        None => theme::text(ui, text, theme::regular(13.5), palette.secondary),
+                        None => theme::text(ui, text, theme::medium(14.0), palette.text),
                     };
                     if let Some((at, tooltip)) = &hero.byline_tooltip
                         && *at == index
@@ -234,7 +237,7 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
             });
         });
     });
-    ui.add_space(20.0);
+    ui.add_space(if large { 42. } else { 20. });
 }
 
 /// A page's title as large as fits on one line, up to `largest`. A long one
@@ -586,7 +589,71 @@ pub fn actions_row(
             && let Some(filter) = filter.take()
         {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                filter_field(ui, filter, room);
+                if app.page() != &Page::LikedSongs {
+                    filter_field(ui, filter, room);
+                    return;
+                }
+                let key = ui.make_persistent_id("filter-open");
+                let mut open =
+                    ui.data(|d| d.get_temp::<bool>(key)).unwrap_or_default() || !filter.is_empty();
+                let page = app.page().clone();
+                if page == Page::LikedSongs && ui.available_width() > 260. {
+                    let sort = app.table_sorts.get(&page).copied();
+                    let name = match sort.map(|s| s.column) {
+                        Some(SortColumn::Title) => "По названию",
+                        Some(SortColumn::Album) => "По альбому",
+                        Some(SortColumn::Duration) => "По длительности",
+                        Some(SortColumn::Index) => "По порядку",
+                        _ => "По дате добавления",
+                    };
+                    let menu =
+                        theme::soft_button(ui, &palette, Some(Icon::LayoutList), name, false);
+                    fastframe_ui::Menu::new().show(&menu, |ui| {
+                        for (label, col) in [
+                            ("По дате добавления", SortColumn::Added),
+                            ("По названию", SortColumn::Title),
+                            ("По альбому", SortColumn::Album),
+                            ("По длительности", SortColumn::Duration),
+                        ] {
+                            if widgets::menu_item(ui, &palette, None, label) {
+                                let asc = sort
+                                    .filter(|s| s.column == col)
+                                    .map_or(col != SortColumn::Added, |s| !s.ascending);
+                                app.table_sorts.insert(
+                                    page.clone(),
+                                    TableSort {
+                                        column: col,
+                                        ascending: asc,
+                                    },
+                                );
+                            }
+                        }
+                    });
+                }
+                if theme::icon_button(
+                    ui,
+                    Icon::Search,
+                    17.,
+                    palette.secondary,
+                    palette.text,
+                    "Поиск в списке",
+                )
+                .clicked()
+                {
+                    open = !open;
+                    if open {
+                        ui.memory_mut(|m| {
+                            m.request_focus(egui::Id::unique(("collection-filter", filter_name)))
+                        });
+                    } else {
+                        filter.clear();
+                    }
+                    ui.data_mut(|d| d.insert_temp(key, open));
+                }
+                if !open {
+                    return;
+                }
+                filter_field(ui, filter, ui.available_width().max(70.));
             });
         }
     });
@@ -1010,7 +1077,7 @@ fn song_columns(
                     .unwrap_or_default()
                     .into_owned(),
             )
-            .width((width * 0.28).clamp(140.0, 360.0))
+            .width((width * 0.21).clamp(130.0, 320.0))
             .min_width(80.0)
             .hide_below(wider_than(ALBUM_FROM))
             .sortable()
@@ -1040,7 +1107,7 @@ fn song_columns(
                     .unwrap_or_default()
                     .into_owned(),
             )
-            .width(120.0)
+            .width(176.0)
             .min_width(60.0)
             .hide_below(wider_than(ADDED_FROM))
             .sortable()
@@ -1622,7 +1689,12 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
 
     fn header(&mut self, ui: &mut egui::Ui, _column: usize, key: &str) -> bool {
         let palette = self.app.palette;
-        let sort = self.view.sort;
+        let sort = self.view.sort.or_else(|| {
+            (self.view.table.page == Page::LikedSongs).then_some(TableSort {
+                column: SortColumn::Added,
+                ascending: false,
+            })
+        });
         // The headings keep the top of the header, the gap under it empty.
         let rect = ui
             .max_rect()
@@ -1662,7 +1734,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 // With no sort chosen the list already plays its own order,
                 // and the # says so: lit, its arrow pointing down the list.
                 let ascending = match sort {
-                    None => Some(true),
+                    None => None,
                     Some(sort) if sort.column == SortColumn::Index => Some(sort.ascending),
                     Some(_) => None,
                 };
@@ -2856,6 +2928,27 @@ fn view_indices(
             if needle.is_empty() {
                 return true;
             }
+            let (chip, needle) = needle
+                .strip_prefix('\0')
+                .and_then(|s| s.split_once('\0'))
+                .unwrap_or(("", needle));
+            if let PlayableItem::Track(t) = item {
+                let pass = match chip {
+                    "" => true,
+                    "до 3 минут" => t.duration_ms < 180000,
+                    "от 5 минут" => t.duration_ms >= 300000,
+                    "без отметки e" => !t.explicit,
+                    other => {
+                        t.artists.iter().any(|a| a.name.to_lowercase() == other)
+                            || t.album
+                                .as_ref()
+                                .is_some_and(|a| a.genres.iter().any(|g| g.to_lowercase() == other))
+                    }
+                };
+                if !pass {
+                    return false;
+                }
+            }
             let haystack = match item {
                 PlayableItem::Track(track) => format!(
                     "{} {} {}",
@@ -3669,6 +3762,29 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     palette.dim,
                 );
             }
+            if let Some(artist) = album.artists.first()
+                && let Some(id) = artist.id.as_deref()
+            {
+                let mut others = super::artist::cached_albums(app, id);
+                others.retain(|a| a.id != album.id);
+                ui.add_space(44.);
+                super::artist::releases(
+                    app,
+                    ui,
+                    &others,
+                    &format!("{} · другие альбомы", artist.name),
+                );
+                if theme::link(
+                    ui,
+                    "Открыть дискографию",
+                    theme::semibold(14.),
+                    palette.text,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::Open(Page::Artist(id.into())));
+                }
+            }
         }
         Loadable::Loading | Loadable::NotLoaded => {
             if let Some(album) = &preview {
@@ -3891,7 +4007,14 @@ fn album_hero(
             .filter(|date| date.len() >= 10)
             .unwrap_or(year);
         byline_tooltip = Some((byline.len(), util::format_date(app.locale, date)));
-        byline.push((year.to_string(), None));
+        byline.push((
+            if app.locale == Locale::Russian {
+                util::format_date(app.locale, date)
+            } else {
+                year.to_owned()
+            },
+            None,
+        ));
     }
     let count = album.total_tracks.unwrap_or(tracks.items.len() as u32);
     let duration: u64 = tracks
@@ -4026,7 +4149,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         .map(|user| user.name().to_string())
         .unwrap_or_default();
     let locale = app.locale;
-    let count_text = if app.library.liked.is_complete() {
+    let count_text = if app.library.liked.is_complete() || total as usize == items.len() {
         songs_and_duration(locale, total, total_duration(&items))
     } else {
         song_count(locale, total)
@@ -4044,7 +4167,12 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             description: None,
             byline: vec![(user, None), (count_text, None)],
             byline_tooltip: None,
-            avatar: None,
+            avatar: app
+                .user
+                .as_ref()
+                .and_then(|u| pick_image(&u.images, 48))
+                .map(|url| Avatar::Url(url.to_owned()))
+                .or(Some(Avatar::Placeholder)),
             round: false,
         },
     );
@@ -4056,7 +4184,19 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
     let mut filter = ui
         .data(|data| data.get_temp::<String>(filter_id))
         .unwrap_or_default();
-    let needle = filter.trim().to_lowercase();
+    let chip_id = egui::Id::unique("liked-chip");
+    let mut chip = ui
+        .data(|d| d.get_temp::<String>(chip_id))
+        .unwrap_or_default();
+    let needle = if chip.is_empty() {
+        filter.trim().to_lowercase()
+    } else {
+        format!(
+            "\0{}\0{}",
+            chip.to_lowercase(),
+            filter.trim().to_lowercase()
+        )
+    };
     let sort = app.table_sorts.get(&Page::LikedSongs).copied();
     let table_view = prepare_table_view(
         ui,
@@ -4089,6 +4229,59 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         actions_row(app, ui, actions, Some(&mut filter));
     }
     ui.data_mut(|data| data.insert_temp(filter_id, filter.clone()));
+    let key = chip_id.with((
+        "choices",
+        app.library.liked.revision,
+        items.len(),
+        app.user_id(),
+    ));
+    let choices = if let Some(choices) = ui.data(|d| d.get_temp::<Arc<Vec<(String, usize)>>>(key)) {
+        choices
+    } else {
+        let mut categories = std::collections::BTreeMap::<String, usize>::new();
+        for (item, _, _) in items.iter() {
+            if let PlayableItem::Track(t) = item {
+                for artist in &t.artists {
+                    *categories.entry(artist.name.clone()).or_default() += 1;
+                }
+                if let Some(album) = &t.album {
+                    for genre in &album.genres {
+                        *categories.entry(genre.clone()).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let mut choices = categories
+            .into_iter()
+            .filter(|(k, _)| !k.is_empty())
+            .collect::<Vec<_>>();
+        choices.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        let choices = Arc::new(choices);
+        ui.data_mut(|d| d.insert_temp(key, choices.clone()));
+        choices
+    };
+    egui::ScrollArea::horizontal()
+        .id_salt("liked-chips")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for label in ["Все", "До 3 минут", "От 5 минут", "Без отметки E"]
+                    .into_iter()
+                    .chain(choices.iter().take(14).map(|(k, _)| k.as_str()))
+                {
+                    let value = if label == "Все" { "" } else { label };
+                    if theme::pill_button(ui, &palette, label, chip == value).clicked() {
+                        chip = if chip == value {
+                            String::new()
+                        } else {
+                            value.to_owned()
+                        };
+                        ui.data_mut(|d| d.insert_temp(chip_id, chip.clone()));
+                    }
+                }
+            });
+        });
+    ui.add_space(6.);
     let uris: Arc<[String]> = items
         .iter()
         .map(|(item, _, _)| item.uri().to_string())
@@ -4135,7 +4328,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             loading,
             error: error.as_deref(),
             can_load_more,
-            filter: &filter,
+            filter: &needle,
             items_revision: app.library.liked.revision,
             plays_shown_rows: false,
         },

@@ -1387,6 +1387,18 @@ fn item_menu_at(
             app.actions.push(Action::ToggleSaved(uri.clone()));
         }
         add_to_playlist_menu(ui, app, std::slice::from_ref(item));
+        if menu_item(ui, &palette, Some(Icon::Info), "Посмотреть сведения") {
+            app.actions
+                .push(Action::ShowDialog(Dialog::Credits(Box::new(item.clone()))));
+        }
+        if menu_item(
+            ui,
+            &palette,
+            Some(Icon::Download),
+            "SHY Media · Экспорт файла",
+        ) {
+            super::shy_media::open(app, Some(item));
+        }
         if crate::downloads::Song::from_item(item).is_some()
             && menu_item(
                 ui,
@@ -2854,7 +2866,12 @@ fn row_button_name(locale: Locale, msgid: &'static str) -> std::rc::Rc<str> {
 /// Whether the Like button `id` hides: off hover, unliked and without
 /// the focus.
 fn heart_hidden(ui: &Ui, look: &RowLook, saved: Option<bool>, id: egui::Id) -> bool {
-    !look.hovered && saved != Some(true) && !ui.memory(|memory| memory.has_focus(id))
+    !look.hovered
+        && (saved != Some(true)
+            || ui
+                .data(|d| d.get_temp::<bool>(egui::Id::unique("hide-saved-heart")))
+                .unwrap_or_default())
+        && !ui.memory(|memory| memory.has_focus(id))
 }
 
 /// The Like button's icon, colour, hover colour and name.
@@ -3726,6 +3743,12 @@ pub fn loading_row(ui: &mut Ui, palette: &Palette, locale: Locale) {
 }
 
 pub fn sanitize_error_message<'a>(message: &'a str, locale: Locale) -> std::borrow::Cow<'a, str> {
+    if message.contains("quota is exhausted") || message.contains("QUOTA_EXCEEDED") {
+        return "Лимит запросов Spotify исчерпан. Данные обновятся после сброса квоты при следующей загрузке.".into();
+    }
+    if message.trim() == "Forbidden" {
+        return "Spotify ограничил доступ к этому разделу.".into();
+    }
     if message.contains("http://")
         || message.contains("https://")
         || message.contains("error sending request for url")

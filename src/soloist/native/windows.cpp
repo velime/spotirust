@@ -1,11 +1,14 @@
 // WASAPI process loopback includes only our owned Soloist PID and descendants.
-// This is observation only: it never changes a session or endpoint volume.
+// Optional output only when the managed process has an active session on VB-CABLE.
+// No session volume or default endpoint changes.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "audio.h"
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <audiopolicy.h>
+#include <string>
 #include <audioclientactivationparams.h>
 #include <wrl.h>
 #include <wrl/implements.h>
@@ -34,12 +37,98 @@ struct Activation : RuntimeClass<RuntimeClassFlags<ClassicCom>, IActivateAudioIn
         return S_OK;
     }
 };
+// Friendly name is the device selector supported by Soloist.
+struct Output {
+    ComPtr<IMMDevice> cable, speakers;
+    ComPtr<IAudioClient> client;
+    ComPtr<IAudioRenderClient> sink;
+    UINT32 capacity = 0;
+    bool started = false;
+    static std::wstring name(IMMDevice* device) {
+        ComPtr<IPropertyStore> props;
+        check(device->OpenPropertyStore(STGM_READ, &props));
+        constexpr PROPERTYKEY friendly = {{0xa45c254e,0xdf1c,0x4efd,{0x80,0x20,0x67,0xd1,0x46,0xa8,0x50,0xe0}},14};
+        PROPVARIANT value{};
+        check(props->GetValue(friendly, &value));
+        std::wstring text = value.vt == VT_LPWSTR ? value.pwszVal : L"";
+        PropVariantClear(&value);
+        return text;
+    }
+    void open(WAVEFORMATEX& format) {
+        ComPtr<IMMDeviceEnumerator> devices;
+        check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)));
+        check(devices->GetDefaultAudioEndpoint(eRender, eMultimedia, &speakers));
+        if (name(speakers.Get()).find(L"VB-Audio Virtual Cable") != std::wstring::npos) throw E_INVALIDARG;
+        ComPtr<IMMDeviceCollection> outputs;
+        check(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &outputs));
+        UINT count = 0;
+        check(outputs->GetCount(&count));
+        for (UINT i = 0; i < count; ++i) {
+            ComPtr<IMMDevice> device;
+            check(outputs->Item(i, &device));
+            if (name(device.Get()) == L"CABLE Input (VB-Audio Virtual Cable)") { cable = device; break; }
+        }
+        if (!cable) throw HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        check(speakers->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,&client));
+        check(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+            1000000,0,&format,nullptr));
+        check(client->GetBufferSize(&capacity));
+        check(client->GetService(IID_PPV_ARGS(&sink)));
+    }
+    bool owns(DWORD target) {
+        ComPtr<IAudioSessionManager2> manager;
+        check(cable->Activate(__uuidof(IAudioSessionManager2),CLSCTX_ALL,nullptr,&manager));
+        ComPtr<IAudioSessionEnumerator> sessions;
+        check(manager->GetSessionEnumerator(&sessions));
+        int count=0;
+        check(sessions->GetCount(&count));
+        for(int i=0;i<count;++i) {
+            ComPtr<IAudioSessionControl> base;
+            ComPtr<IAudioSessionControl2> session;
+            DWORD pid=0;
+            AudioSessionState status;
+            if (SUCCEEDED(sessions->GetSession(i,&base)) && SUCCEEDED(base.As(&session))
+                && session->GetProcessId(&pid)==S_OK && pid==target &&
+                SUCCEEDED(base->GetState(&status)) && status==AudioSessionStateActive) return true;
+        }
+        return false;
+    }
+    void write(const float* samples, UINT32 frames) {
+        UINT32 used=0;
+        check(client->GetCurrentPadding(&used));
+        frames=std::min(frames,capacity-used);
+        if (!frames) return;
+        BYTE* dest=nullptr;
+        check(sink->GetBuffer(frames,&dest));
+        std::copy_n(samples,2*frames,reinterpret_cast<float*>(dest));
+        check(sink->ReleaseBuffer(frames,0));
+        if (!started && used+frames>=std::min(capacity,1440u)) {
+            check(client->Start());
+            started=true;
+        }
+    }
+    void pause() {
+        if (started) check(client->Stop());
+        check(client->Reset());
+        started=false;
+    }
+    ~Output(){ if (started) client->Stop(); }
+};
+WAVEFORMATEX stereo() {return {WAVE_FORMAT_IEEE_FLOAT,2,48000,384000,8,32,0};}
 struct Capture {
     ComPtr<IAudioClient> client;
     ComPtr<IAudioCaptureClient> packets;
     Handle ready;
     ~Capture() { if (client) client->Stop(); }
 };
+}
+extern "C" int spotirust_check_cable() {
+    HRESULT com = CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if(FAILED(com))return 0;
+    int ok=0;
+    try{Output output;auto fmt=stereo();output.open(fmt);ok=1;}catch(...){}
+    CoUninitialize();return ok;
 }
 extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control control, Process process, Event event) {
     HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -77,7 +166,12 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
             0, 0, &format, nullptr));
         check(capture.client->GetService(IID_PPV_ARGS(&capture.packets)));
         check(capture.client->SetEventHandle(capture.ready.value));
+        const bool redirect=(control(context)&4)!=0;
+        Output output;
+        if (redirect) output.open(format);
         bool playing = false, routed = false;
+        ULONGLONG verify=0;
+        bool onCable=false;
         std::vector<float> samples;
         samples.reserve(4800);
         while (!(control(context) & 1)) {
@@ -85,6 +179,7 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
             if (wanted != playing) {
                 if (wanted) check(capture.client->Start());
                 else {
+                    if (redirect) {output.pause();onCable=false;verify=0;}
                     check(capture.client->Stop());
                     // Reset can succeed yet leave process loopback silent after
                     // Start on Windows. Drain pending packets without resetting
@@ -119,10 +214,22 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
                 else std::copy_n(reinterpret_cast<float *>(data), samples.size(), samples.begin());
                 check(capture.packets->ReleaseBuffer(frames));
                 if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) event(context, 2);
+                if(redirect && GetTickCount64()>=verify){
+                    onCable=output.owns(pid);
+                    verify=GetTickCount64()+(onCable?350:40);
+                    if(!onCable && output.started)output.pause();
+                }
+                if(redirect && !onCable){
+                    check(capture.packets->GetNextPacketSize(&next));
+                    continue;
+                }
                 if (!routed && std::any_of(samples.begin(), samples.end(), [](float x) { return x != 0.f; })) {
                     routed = true; event(context, 1);
                 }
-                if (control(context) & 2) process(context, samples.data(), samples.size(), 48000);
+                if (control(context) & 2) {
+                    process(context, samples.data(), samples.size(), 48000);
+                    if (redirect) output.write(samples.data(),frames);
+                }
                 check(capture.packets->GetNextPacketSize(&next));
             }
         }

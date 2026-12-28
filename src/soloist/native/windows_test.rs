@@ -33,6 +33,8 @@ struct WaveHeader {
 
 #[link(name = "winmm")]
 unsafe extern "system" {
+    fn waveOutGetNumDevs() -> u32;
+    fn waveOutGetDevCapsW(device: usize, caps: *mut u16, size: u32) -> u32;
     fn waveOutOpen(
         handle: *mut *mut c_void,
         device: u32,
@@ -58,6 +60,9 @@ struct SilentOutput {
 
 impl SilentOutput {
     fn start() -> Self {
+        Self::on_device(u32::MAX)
+    }
+    fn on_device(device: u32) -> Self {
         let mut samples = vec![0; 48_000 * 2 * 2].into_boxed_slice();
         let header = Box::new(WaveHeader {
             data: samples.as_mut_ptr(),
@@ -85,7 +90,7 @@ impl SilentOutput {
             extra_size: 0,
         };
         // SAFETY: format and output handle pointers are valid for the call.
-        let status = unsafe { waveOutOpen(&mut output.handle, u32::MAX, &format, 0, 0, 0) };
+        let status = unsafe { waveOutOpen(&mut output.handle, device, &format, 0, 0, 0) };
         assert_eq!(status, 0, "waveOutOpen failed: {status}");
         let size = size_of::<WaveHeader>() as u32;
         // SAFETY: the boxed header and its buffer remain live until Drop.
@@ -122,6 +127,7 @@ impl Drop for SilentOutput {
 struct State {
     stop: bool,
     playing: bool,
+    cable: bool,
     gate: bool,
     gated: bool,
     callbacks: usize,
@@ -166,7 +172,7 @@ extern "C" fn control(context: *mut c_void) -> u32 {
     // SAFETY: the worker holds the Arc until the native function returns.
     let shared = unsafe { &*context.cast::<Shared>() };
     let state = shared.lock();
-    u32::from(state.stop) | (u32::from(state.playing) << 1)
+    u32::from(state.stop) | (u32::from(state.playing) << 1) | (u32::from(state.cable) << 2)
 }
 
 extern "C" fn process(context: *mut c_void, _data: *mut f32, count: usize, rate: u32) {
@@ -213,8 +219,12 @@ struct Capture {
 
 impl Capture {
     fn start() -> Self {
+        Self::route(false)
+    }
+    fn route(cable: bool) -> Self {
         let shared = Arc::new(Shared::default());
         shared.lock().playing = true;
+        shared.lock().cable = cable;
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || {
             // SAFETY: the Arc and callbacks remain valid until the native call returns.
@@ -298,4 +308,27 @@ fn pause_resume_process_loopback() {
         };
         shared.wait_for("resumed audio samples", |state| state.samples > samples);
     }
+}
+
+#[test]
+#[ignore = "uses the VB-CABLE endpoint and the default speakers with silence"]
+fn cable_forwards_only_owned_silent_packets() {
+    // WAVEOUTCAPSW has an eight-byte prefix, 32 UTF-16 name units and a 12-byte tail.
+    let devices = unsafe { waveOutGetNumDevs() };
+    let selected = (0..devices)
+        .find(|i| {
+            let mut caps = [0u16; 42];
+            let status = unsafe { waveOutGetDevCapsW(*i as usize, caps.as_mut_ptr(), 84) };
+            status == 0
+                && String::from_utf16_lossy(&caps[4..36]).starts_with("CABLE Input (VB-Audio")
+        })
+        .expect("VB-CABLE not available");
+    let _silent = SilentOutput::on_device(selected);
+    let monitor = Capture::route(true);
+    monitor
+        .shared
+        .wait_for("stereo frames routed to the main output", |s| {
+            s.samples >= 48000
+        });
+    assert!(!monitor.shared.lock().bad_format);
 }

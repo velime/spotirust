@@ -63,6 +63,8 @@ const NO_LEVEL: u8 = u8::MAX;
 #[derive(Clone)]
 pub struct OutputVolume(Arc<Levels>);
 struct Levels {
+    cable: AtomicBool,
+    cable_active: AtomicBool,
     fader: AtomicU8,
     /// What Linux's route plays at: Soloist's volume, ahead of it when the
     /// user just moved a slider here. The realtime thread reads this.
@@ -75,6 +77,8 @@ struct Levels {
 impl Default for OutputVolume {
     fn default() -> Self {
         Self(Arc::new(Levels {
+            cable: AtomicBool::new(false),
+            cable_active: AtomicBool::new(false),
             fader: AtomicU8::new(100),
             route: AtomicU8::new(NO_LEVEL),
             lead: Mutex::new(None),
@@ -83,6 +87,15 @@ impl Default for OutputVolume {
     }
 }
 impl OutputVolume {
+    pub fn cable_active(&self) -> bool {
+        self.0.cable_active.load(Ordering::Acquire)
+    }
+    pub fn set_cable(&self, on: bool) {
+        self.0.cable.store(on, Ordering::Release);
+    }
+    pub fn cable(&self) -> bool {
+        self.0.cable.load(Ordering::Acquire)
+    }
     pub fn percent(&self) -> u8 {
         self.0.fader.load(Ordering::Relaxed)
     }
@@ -126,6 +139,8 @@ impl OutputVolume {
 }
 
 struct State {
+    #[cfg(windows)]
+    cable: bool,
     child: AtomicU32,
     routed: AtomicBool,
     stop: AtomicBool,
@@ -153,6 +168,8 @@ struct State {
 impl State {
     fn new() -> Self {
         Self {
+            #[cfg(windows)]
+            cable: false,
             child: AtomicU32::new(0),
             routed: AtomicBool::new(false),
             stop: AtomicBool::new(false),
@@ -227,6 +244,10 @@ impl Drop for Bridge {
     }
 }
 impl Bridge {
+    #[cfg(windows)]
+    pub fn cable(&self) -> bool {
+        self.state.cable
+    }
     pub async fn open(
         config: crate::player::EngineConfig,
         output_volume: OutputVolume,

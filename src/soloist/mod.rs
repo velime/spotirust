@@ -16,6 +16,27 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 pub use audio::OutputVolume;
+#[cfg(all(test, windows, feature = "soloist-native-audio"))]
+#[test]
+#[ignore = "needs a free VB-CABLE and a separate Windows output"]
+fn cable_output_opens() {
+    assert!(cable_available());
+}
+
+#[cfg(all(windows, feature = "soloist-native-audio"))]
+pub fn cable_available() -> bool {
+    unsafe extern "C" {
+        fn spotirust_check_cable() -> i32;
+    }
+    // Probe on an MTA worker; the GUI thread is an STA on Windows.
+    std::thread::spawn(|| unsafe { spotirust_check_cable() != 0 })
+        .join()
+        .unwrap_or(false)
+}
+#[cfg(not(all(windows, feature = "soloist-native-audio")))]
+pub fn cable_available() -> bool {
+    false
+}
 pub use protocol::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -612,6 +633,10 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         None
     };
     let mut command = tokio::process::Command::new(build.path(root));
+    #[cfg(windows)]
+    if bridge.as_ref().is_some_and(|b| b.cable()) {
+        command.args(["--audio-device", "CABLE Input (VB-Audio Virtual Cable)"]);
+    }
     #[cfg(target_os = "linux")]
     if let Some(bridge) = &bridge {
         play_into(&mut command, &bridge.name);

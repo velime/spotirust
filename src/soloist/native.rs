@@ -75,7 +75,7 @@ impl Audio {
             0.0
         };
         // Only the visualization copy is resampled. The Mac output stays at
-        // the tap's native rate. Windows never modifies the audible signal.
+        // the tap's native rate. Windows processes only the opt-in cable route.
         if let Some(resampler) = &mut self.resampler {
             let copy: Vec<f32> = output.iter().map(|v| *v as f32).collect();
             let copy: Vec<f64> = resampler
@@ -125,7 +125,12 @@ mod adapter {
     extern "C" fn control(context: *mut c_void) -> u32 {
         // SAFETY: the native worker joins its callbacks before returning.
         let state = unsafe { &(*context.cast::<Context>()).state };
-        u32::from(state.stop.load(Ordering::Acquire))
+        #[cfg(windows)]
+        let cable = state.cable;
+        #[cfg(not(windows))]
+        let cable = false;
+        (u32::from(cable) << 2)
+            | u32::from(state.stop.load(Ordering::Acquire))
             | (u32::from(state.playing.load(Ordering::Acquire)) << 1)
     }
     extern "C" fn process(context: *mut c_void, data: *mut f32, count: usize, rate: u32) {
@@ -137,7 +142,11 @@ mod adapter {
             #[cfg(target_os = "macos")]
             let volume = context.state.output_volume.percent();
             #[cfg(not(target_os = "macos"))]
-            let volume = context.state.volume.load(Ordering::Relaxed);
+            let volume = if context.state.cable {
+                100
+            } else {
+                context.state.volume.load(Ordering::Relaxed)
+            };
             audio.process(samples, rate, volume)
         }))
         .is_err()
@@ -174,32 +183,62 @@ mod adapter {
             output_volume,
             ..state
         };
-        #[cfg(not(target_os = "macos"))]
-        let _ = output_volume;
+        #[cfg(windows)]
+        let state = State {
+            cable: output_volume.cable() && crate::soloist::cable_available(),
+            ..state
+        };
+        #[cfg(windows)]
+        let process_output = state.cable;
+        #[cfg(windows)]
+        output_volume
+            .0
+            .cable_active
+            .store(process_output, Ordering::Release);
+        #[cfg(not(windows))]
+        let process_output = true;
         let state = Arc::new(state);
         let worker = state.clone();
-        std::thread::Builder::new().name("soloist-native-audio".into()).spawn(move || {
-            while worker.child.load(Ordering::Acquire) == 0 && !worker.stop.load(Ordering::Acquire) {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            if worker.stop.load(Ordering::Acquire) { return; }
-            let mut context = Context {
-                audio: UnsafeCell::new(Audio::new(config.eq, config.tap, cfg!(target_os = "macos"))),
-                state: worker.clone(),
-            };
-            // SAFETY: Context stays alive until every native callback ends.
-            let status = unsafe { spotifast_soloist_audio(worker.child.load(Ordering::Acquire),
-                (&mut context as *mut Context).cast(), control, process, event) };
-            worker.routed.store(false, Ordering::Release);
-            // Errors before the Mac source is muted, and all Windows capture
-            // errors, leave ordinary Soloist playback alone. The muted Mac
-            // failure path sends event 3 and waits for child shutdown instead.
-            if status != 0 && !worker.stop.load(Ordering::Acquire) {
-                log::warn!("Soloist native audio capture unavailable (OS code {status}); using its ordinary output");
-            }
-            // No visual samples from the old child survive a reconnect.
-            unsafe { &*context.audio.get() }.tap.clear();
-        }).ok()?;
+        std::thread::Builder::new()
+            .name("soloist-native-audio".into())
+            .spawn(move || {
+                while worker.child.load(Ordering::Acquire) == 0
+                    && !worker.stop.load(Ordering::Acquire)
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if worker.stop.load(Ordering::Acquire) {
+                    return;
+                }
+                let mut context = Context {
+                    audio: UnsafeCell::new(Audio::new(config.eq, config.tap, process_output)),
+                    state: worker.clone(),
+                };
+                // SAFETY: Context stays alive until every native callback ends.
+                let status = unsafe {
+                    spotifast_soloist_audio(
+                        worker.child.load(Ordering::Acquire),
+                        (&mut context as *mut Context).cast(),
+                        control,
+                        process,
+                        event,
+                    )
+                };
+                worker.routed.store(false, Ordering::Release);
+                // Errors before the Mac source is muted, and all Windows capture
+                // errors, leave ordinary Soloist playback alone. The muted Mac
+                // failure path sends event 3 and waits for child shutdown instead.
+                if status != 0 && !worker.stop.load(Ordering::Acquire) {
+                    #[cfg(windows)]
+                    if worker.cable {
+                        worker.fail("Soloist cable output unavailable");
+                    }
+                    log::warn!("Soloist native audio capture unavailable (OS code {status})");
+                }
+                // No visual samples from the old child survive a reconnect.
+                unsafe { &*context.audio.get() }.tap.clear();
+            })
+            .ok()?;
         Some(Bridge { state })
     }
 }
@@ -210,7 +249,7 @@ pub(super) use adapter::open;
 mod tests {
     use super::*;
     #[test]
-    fn mac_eq_shapes_the_tap_and_output_but_windows_only_observes() {
+    fn eq_shapes_the_redirected_output_and_leaves_observation_untouched() {
         for processing in [false, true] {
             let eq = crate::eq::shared();
             {

@@ -22,6 +22,7 @@ pub struct TrackInfo {
 }
 #[derive(Clone, Default)]
 struct Job {
+    folder: Option<PathBuf>,
     done: Arc<Mutex<Option<String>>>,
     cancel: Arc<AtomicBool>,
 }
@@ -159,6 +160,12 @@ pub fn dialog(app: &mut App, ui: &mut egui::Ui, info: &TrackInfo) {
     if let Some(job) = ui.ctx().data(|d| d.get_temp::<Job>(id)) {
         let result = job.done.lock().unwrap().clone();
         if let Some(msg) = result {
+            if msg.starts_with("Сохранено в ")
+                && let Some(path) = job.folder
+                && theme::pill_button(ui, &p, "Открыть папку", false).clicked()
+            {
+                app.actions.push(Action::OpenDownloadFolder(path));
+            }
             ui.label(msg);
             if theme::pill_button(ui, &p, "Готово", true).clicked() {
                 ui.ctx().data_mut(|d| d.remove::<Job>(id));
@@ -183,19 +190,7 @@ pub fn dialog(app: &mut App, ui: &mut egui::Ui, info: &TrackInfo) {
     {
         ui.ctx().data_mut(|d| d.insert_temp(id.with("tags"), tags));
     }
-    ui.horizontal_wrapped(|ui| {
-        for q in [320, 256, 192, 128, 0] {
-            let label = if q == 0 {
-                "M4A".into()
-            } else {
-                format!("MP3 {q}")
-            };
-            if theme::pill_button(ui, &p, &label, q == app.settings.shy_quality).clicked() {
-                app.settings.shy_quality = q;
-                app.actions.push(Action::SettingsChanged);
-            }
-        }
-    });
+    quality(app, ui);
     ui.add_space(12.);
     if theme::pill_button(ui, &p, "Выбрать локальный файл", true).clicked()
         && let Some(src) = rfd::FileDialog::new()
@@ -216,7 +211,10 @@ pub fn dialog(app: &mut App, ui: &mut egui::Ui, info: &TrackInfo) {
             .add_filter(ext, &[ext])
             .save_file()
         {
-            let job = Job::default();
+            let job = Job {
+                folder: dst.parent().map(PathBuf::from),
+                ..Default::default()
+            };
             ui.ctx().data_mut(|d| d.insert_temp(id, job.clone()));
             let ctx = ui.ctx().clone();
             let mut info = info.clone();
@@ -233,4 +231,21 @@ pub fn dialog(app: &mut App, ui: &mut egui::Ui, info: &TrackInfo) {
             });
         }
     }
+}
+
+pub(super) fn quality(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette;
+    ui.horizontal_wrapped(|ui| {
+        for q in [320, 256, 192, 128, 0] {
+            let label = if q == 0 {
+                "M4A".into()
+            } else {
+                format!("MP3 {q}")
+            };
+            if theme::pill_button(ui, &p, &label, q == app.settings.shy_quality).clicked() {
+                app.settings.shy_quality = q;
+                app.actions.push(Action::SettingsChanged);
+            }
+        }
+    });
 }

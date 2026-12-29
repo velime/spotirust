@@ -347,7 +347,7 @@ fn panel(p: &Palette) -> Frame {
         .inner_margin(16)
 }
 
-fn header(ui: &mut Ui, p: &Palette, view: &mut View) {
+fn header(app: &mut App, ui: &mut Ui, p: &Palette, view: &mut View) {
     let width = ui.available_width();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(12.0, 8.0);
@@ -363,6 +363,8 @@ fn header(ui: &mut Ui, p: &Palette, view: &mut View) {
             "Вся история"
         };
         let source_button = theme::soft_button(ui, p, Some(Icon::AudioLines), source, false);
+        let source_button = source_button
+            .on_hover_text("Время оценено по полной длительности треков, включая пропуски.");
         fastframe_ui::Menu::new().show(&source_button, |ui| {
             for (local, label) in [
                 (false, "Вся загруженная история"),
@@ -394,13 +396,9 @@ fn header(ui: &mut Ui, p: &Palette, view: &mut View) {
                 }
             }
         });
+        super::listening_stats::tools(app, ui, true);
     });
-    ui.add_space(6.0);
-    theme::subtle(
-        ui,
-        p,
-        "По загруженной истории · время по полной длине треков, включая пропуски",
-    );
+    super::listening_stats::transfer_panel(app, ui);
     ui.add_space(10.0);
 }
 
@@ -491,13 +489,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .data(|d| d.get_temp::<View>(id))
         .unwrap_or_default();
     ui.add_space(12.);
-    header(ui, &p, &mut view);
+    header(app, ui, &p, &mut view);
     let summary = snapshot(app, ui, view);
-    theme::subtle(
-        ui,
-        &p,
-        "Время по истории оценено по полной длительности треков.",
-    );
     overview(ui, &p, &summary);
     ui.add_space(18.);
     if summary.plays == 0 {

@@ -45,11 +45,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // The feature, chips and quick access have their own vertical rhythm.
     let gap = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
-    if ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::unique("show-spotlight")))
-        .unwrap_or(false)
-    {
+    if app.settings.show_spotlight {
         spotlight::show(app, ui);
     }
     let feed = filters(app, ui);

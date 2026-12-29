@@ -221,16 +221,6 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     let dot_width = dot.as_ref().map_or(0.0, |dot| dot.size().x);
     // What Soloist reports for the song, on a line of its own under the
     // artist, as Spotify's Lossless is. Without it the two lines stay centred.
-    let format = app.soloist_stream(&now.uri).map(|stream| {
-        let colour = if stream.lossless() {
-            palette.accent
-        } else {
-            palette.secondary
-        };
-        let detail = stream_detail(app.locale, stream, app.settings.soloist_normalize);
-        (stream.label(), colour, detail)
-    });
-    let format_font = theme::medium(12.0);
     let displayed_text_width: f32 = {
         let title =
             ui.painter()
@@ -240,18 +230,11 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             theme::regular(12.0),
             palette.secondary,
         );
-        let format = format.as_ref().map_or(0.0, |(label, colour, _)| {
-            ui.painter()
-                .layout_no_wrap(label.clone(), format_font.clone(), *colour)
-                .size()
-                .x
-        });
         (title.size().x + dot_width)
             .max(subtitle.size().x)
-            .max(format)
             .min(text_width)
     };
-    let text_height = if format.is_some() { 53.0 } else { 37.0 };
+    let text_height = 37.0;
     let info_rect = Rect::from_min_size(
         pos2(text_left, (cy - text_height / 2.0).round()),
         vec2(text_width, text_height),
@@ -284,6 +267,13 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         } else if let Some(id) = &now.show_id {
             app.actions.push(Action::Open(Page::Show(id.clone())));
         }
+    }
+    if let Some(stream) = app.soloist_stream(&now.uri) {
+        title_response.clone().on_hover_text(stream_detail(
+            app.locale,
+            stream,
+            app.settings.soloist_normalize,
+        ));
     }
     let mut responses = vec![cover_response, title_response];
     text_ui.horizontal_top(|ui| {
@@ -330,14 +320,6 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             }
         }
     });
-    if let Some((label, colour, detail)) = format {
-        // It takes the pointer as the other lines do, so the visualizer
-        // behind it is not hovered and keeps its own tooltip away (#1512).
-        let response = theme::text(&mut text_ui, label, format_font, colour)
-            .interact(drag_sense)
-            .on_hover_text(detail);
-        responses.push(response);
-    }
     if responses
         .iter()
         .any(|response| response.drag_started_by(egui::PointerButton::Primary))
@@ -1134,6 +1116,23 @@ fn panel_controls(
         if equalizer.clicked() {
             app.actions.push(Action::ToggleEqualizerPopup);
         }
+    }
+    if space_for_button(ui)
+        && extra_button(
+            ui,
+            &palette,
+            Icon::Download,
+            false,
+            "SHY Media · Экспорт файла",
+        )
+        .clicked()
+    {
+        super::shy_media::open(app, None);
+    }
+    if space_for_button(ui)
+        && extra_button(ui, &palette, Icon::Settings, false, "Расширения").clicked()
+    {
+        app.actions.push(Action::Open(Page::Extensions));
     }
     // The top bar has this one too, so it is the first to give way.
     if space_for_button(ui)

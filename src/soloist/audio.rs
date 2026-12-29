@@ -63,8 +63,9 @@ const NO_LEVEL: u8 = u8::MAX;
 #[derive(Clone)]
 pub struct OutputVolume(Arc<Levels>);
 struct Levels {
+    session_eq: AtomicBool,
     cable: AtomicBool,
-    cable_active: AtomicBool,
+    processing_output: AtomicBool,
     fader: AtomicU8,
     /// What Linux's route plays at: Soloist's volume, ahead of it when the
     /// user just moved a slider here. The realtime thread reads this.
@@ -77,8 +78,9 @@ struct Levels {
 impl Default for OutputVolume {
     fn default() -> Self {
         Self(Arc::new(Levels {
+            session_eq: AtomicBool::new(false),
             cable: AtomicBool::new(false),
-            cable_active: AtomicBool::new(false),
+            processing_output: AtomicBool::new(false),
             fader: AtomicU8::new(100),
             route: AtomicU8::new(NO_LEVEL),
             lead: Mutex::new(None),
@@ -87,8 +89,11 @@ impl Default for OutputVolume {
     }
 }
 impl OutputVolume {
-    pub fn cable_active(&self) -> bool {
-        self.0.cable_active.load(Ordering::Acquire)
+    pub fn set_session_eq(&self, on: bool) {
+        self.0.session_eq.store(on, Ordering::Release);
+    }
+    pub fn processing_output(&self) -> bool {
+        self.0.processing_output.load(Ordering::Acquire)
     }
     pub fn set_cable(&self, on: bool) {
         self.0.cable.store(on, Ordering::Release);
@@ -141,6 +146,8 @@ impl OutputVolume {
 struct State {
     #[cfg(windows)]
     cable: bool,
+    #[cfg(windows)]
+    session_eq: bool,
     child: AtomicU32,
     routed: AtomicBool,
     stop: AtomicBool,
@@ -170,6 +177,8 @@ impl State {
         Self {
             #[cfg(windows)]
             cable: false,
+            #[cfg(windows)]
+            session_eq: false,
             child: AtomicU32::new(0),
             routed: AtomicBool::new(false),
             stop: AtomicBool::new(false),

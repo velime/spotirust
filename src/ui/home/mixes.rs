@@ -2,6 +2,7 @@
 //! inset as the quick tiles. Only the hover background extends into the margin.
 
 use super::*;
+use crate::api::models::Track;
 use egui::{Frame, Id, Margin, ScrollArea, Ui, scroll_area::ScrollBarVisibility};
 
 const PAD: f32 = 12.0;
@@ -53,12 +54,23 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     } else {
         Loadable::Loaded(personal)
     };
+    let local = if display.get().map_or(0, Vec::len) < 4
+        && !matches!(display, Loadable::Loading | Loadable::NotLoaded)
+    {
+        local_mixes(app, ui)
+    } else {
+        Arc::new(vec![])
+    };
     match display {
         Loadable::Loaded(playlists) => {
-            shelf(app, ui, "made-for-you", &playlists, true);
+            shelf(app, ui, "made-for-you", &playlists, true, &local);
         }
         Loadable::Failed(error) => {
-            theme::section_title(ui, &palette, &gettext(app.locale, "Made for you"));
+            if local.is_empty() {
+                theme::section_title(ui, &palette, &gettext(app.locale, "Made for you"));
+            } else {
+                shelf(app, ui, "made-for-you", &[], true, &local);
+            }
             widgets::error_row(ui, app, &error, Some(Page::Home));
             ui.add_space(16.0);
         }
@@ -77,7 +89,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     }
 
     if !top.is_empty() {
-        shelf(app, ui, "top-mixes", &top, false);
+        shelf(app, ui, "top-mixes", &top, false, &[]);
     }
     if app.home.made_for_you.get().is_none_or(|v| v.is_empty())
         || app.home.top_mixes.get().is_none_or(|v| v.is_empty())
@@ -93,7 +105,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             .cloned()
             .collect();
         if !local.is_empty() {
-            shelf(app, ui, "personal-library", &local, false);
+            shelf(app, ui, "personal-library", &local, false, &[]);
         }
     }
 }
@@ -161,8 +173,15 @@ fn heading(app: &App, ui: &mut Ui, id: &str, personal: bool, count: usize) -> bo
     expanded
 }
 
-fn shelf(app: &mut App, ui: &mut Ui, id: &str, playlists: &[Playlist], personal: bool) {
-    let count = playlists.len() + usize::from(personal);
+fn shelf(
+    app: &mut App,
+    ui: &mut Ui,
+    id: &str,
+    playlists: &[Playlist],
+    personal: bool,
+    mixes: &[LocalMix],
+) {
+    let count = playlists.len() + usize::from(personal) + mixes.len();
     let expanded = heading(app, ui, id, personal, count);
     let gutter = (ui.clip_rect().right() - ui.max_rect().right()).clamp(PAD, 40.0);
     Frame::new()
@@ -181,15 +200,107 @@ fn shelf(app: &mut App, ui: &mut Ui, id: &str, playlists: &[Playlist], personal:
                     for playlist in playlists {
                         card(app, ui, id, playlist);
                     }
+                    for (n, mix) in mixes.iter().enumerate() {
+                        mix_card(app, ui, mix, n);
+                    }
                 });
             } else {
-                carousel(app, ui, id, playlists, personal);
+                carousel(app, ui, id, playlists, personal, mixes);
             }
         });
+    if !mixes.is_empty() {
+        let selected = ui
+            .ctx()
+            .data(|d| d.get_temp::<String>(Id::unique("selected-home-mix")));
+        if let Some(mix) = mixes
+            .iter()
+            .find(|mix| selected.as_ref() == Some(&mix.seed().uri))
+        {
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                theme::section_title(ui, &app.palette, &mix.title);
+                if theme::icon_button(
+                    ui,
+                    Icon::X,
+                    18.,
+                    app.palette.secondary,
+                    app.palette.text,
+                    &gettext(app.locale, "Close"),
+                )
+                .clicked()
+                {
+                    ui.ctx()
+                        .data_mut(|d| d.remove::<String>(Id::unique("selected-home-mix")));
+                }
+            });
+            ui.horizontal(|ui| {
+                if theme::pill_button(ui, &app.palette, &gettext(app.locale, "Play"), false)
+                    .clicked()
+                {
+                    mix.play(app);
+                }
+                if theme::pill_button(
+                    ui,
+                    &app.palette,
+                    &gettext(app.locale, "Go to song radio"),
+                    false,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::OpenSongRadio {
+                        uri: mix.seed().uri.clone(),
+                        track: Box::new(mix.seed().clone()),
+                    });
+                }
+            });
+            ui.add_space(8.);
+            let context = RowContext::Uris(
+                mix.tracks
+                    .iter()
+                    .map(|t| t.uri.clone())
+                    .collect::<Vec<_>>()
+                    .into(),
+            );
+            for (index, t) in mix.tracks.iter().enumerate() {
+                let item = PlayableItem::Track(t.clone());
+                widgets::track_row(
+                    ui,
+                    app,
+                    TrackRow {
+                        index,
+                        item: &item,
+                        context: &context,
+                        number: Some(index + 1),
+                        show_cover: !app.settings.tracklist_compact,
+                        show_album: true,
+                        added_at: None,
+                        added_by: None,
+                        added_by_id: None,
+                        show_added_by: false,
+                        show_plays: false,
+                        compact: false,
+                        thin: app.settings.tracklist_compact,
+                        shift: 0.,
+                        picked: false,
+                        picked_songs: &[],
+                        picked_positions: &[],
+                        position: None,
+                    },
+                );
+            }
+        }
+    }
     ui.add_space(24.0);
 }
 
-fn carousel(app: &mut App, ui: &mut Ui, id: &str, playlists: &[Playlist], personal: bool) {
+fn carousel(
+    app: &mut App,
+    ui: &mut Ui,
+    id: &str,
+    playlists: &[Playlist],
+    personal: bool,
+    mixes: &[LocalMix],
+) {
     let key = ui.make_persistent_id((id, "scroll-to"));
     let mut area = ScrollArea::horizontal()
         .auto_shrink([false, true])
@@ -204,6 +315,9 @@ fn carousel(app: &mut App, ui: &mut Ui, id: &str, playlists: &[Playlist], person
             }
             for playlist in playlists {
                 card(app, ui, id, playlist);
+            }
+            for (n, mix) in mixes.iter().enumerate() {
+                mix_card(app, ui, mix, n);
             }
         });
     });
@@ -403,4 +517,288 @@ fn card(app: &mut App, ui: &mut Ui, shelf: &str, playlist: &Playlist) {
                 owned.then_some(playlist),
             );
         });
+}
+
+/// A local selection stays separate from a real playlist. Playback and the
+/// list opened by a card share the same ordered set of tracks.
+struct LocalMix {
+    title: String,
+    caption: String,
+    tracks: Vec<Track>,
+}
+
+impl LocalMix {
+    fn seed(&self) -> &Track {
+        &self.tracks[0]
+    }
+
+    fn play(&self, app: &mut App) {
+        app.actions.push(Action::PlayUris {
+            uris: self.tracks.iter().map(|t| t.uri.clone()).collect(),
+            index: 0,
+        });
+    }
+}
+
+fn local_mixes(app: &App, ui: &Ui) -> Arc<Vec<LocalMix>> {
+    let home = &app.home;
+    let key = Id::unique("local-home-mixes");
+    let version = Id::unique((
+        app.user_id(),
+        app.library.liked.revision,
+        app.log.revision(),
+        app.recents_generation,
+        home.generation,
+        home.recently_played.get().map(Vec::len),
+        home.top_tracks.get().map(|list| list.as_ptr() as usize),
+        home.recommendations.get().map(Vec::len),
+        app.locale == crate::i18n::Locale::Russian,
+    ));
+    if let Some((v, saved)) = ui
+        .ctx()
+        .data(|d| d.get_temp::<(Id, Arc<Vec<LocalMix>>)>(key))
+        && v == version
+    {
+        return saved;
+    }
+    let history = app
+        .plays
+        .plays()
+        .iter()
+        .chain(app.recents.items.iter())
+        .chain(home.recently_played.get().into_iter().flatten())
+        .map(|r| &r.track);
+    let pool = history
+        .take(80)
+        .chain(home.top_tracks.get().into_iter().flatten())
+        .chain(home.recommendations.get().into_iter().flatten().take(40))
+        .chain(app.library.liked.items.iter().take(100).map(|t| &t.track));
+    let mixes = Arc::new(build_mixes(
+        pool,
+        app.locale == crate::i18n::Locale::Russian,
+    ));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(key, (version, mixes.clone())));
+    mixes
+}
+
+/// Start with a different primary artist for each mix. Prefer other songs
+/// with the same artist, then shared genres. Spread remaining tracks across
+/// cards so a short library does not produce identical rows of songs.
+fn build_mixes<'a>(pool: impl Iterator<Item = &'a Track>, ru: bool) -> Vec<LocalMix> {
+    let mut seen = std::collections::HashSet::new();
+    let tracks: Vec<_> = pool
+        .filter(|t| {
+            !t.is_local
+                && t.is_playable != Some(false)
+                && t.uri.starts_with("spotify:track:")
+                && !t.artists.is_empty()
+                && seen.insert(t.uri.clone())
+        })
+        .collect();
+    if tracks.len() < 3 {
+        return vec![];
+    }
+    let mut artists = std::collections::HashSet::new();
+    let mut covers = std::collections::HashSet::new();
+    let mut mixes = Vec::new();
+    for (start, &seed) in tracks.iter().enumerate() {
+        let artist = &seed.artists[0].name;
+        if artist.is_empty() || artists.contains(artist) {
+            continue;
+        }
+        let Some(image) = seed.image(320) else {
+            continue;
+        };
+        if !covers.insert(image) {
+            continue;
+        }
+        artists.insert(artist);
+        let mut ordered: Vec<_> = tracks.iter().copied().enumerate().collect();
+        ordered.sort_by_key(|(i, t)| {
+            let priority = if start == *i {
+                0
+            } else if t.artists.iter().any(|a| a.name == *artist) {
+                1
+            } else if seed
+                .album
+                .as_ref()
+                .zip(t.album.as_ref())
+                .is_some_and(|(a, b)| a.genres.iter().any(|g| b.genres.contains(g)))
+            {
+                2
+            } else {
+                3
+            };
+            (
+                priority,
+                (*i + tracks.len() - (start * 7) % tracks.len()) % tracks.len(),
+            )
+        });
+        let tracks: Vec<_> = ordered
+            .into_iter()
+            .take(20)
+            .map(|(_, t)| t.clone())
+            .collect();
+        let mut names = std::collections::HashSet::new();
+        let caption = tracks
+            .iter()
+            .flat_map(|t| &t.artists)
+            .map(|a| a.name.as_str())
+            .filter(|s| !s.is_empty() && names.insert(*s))
+            .take(4)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let title = if ru {
+            format!("Микс · {artist}")
+        } else {
+            format!("{artist} Mix")
+        };
+        mixes.push(LocalMix {
+            title,
+            caption,
+            tracks,
+        });
+        if mixes.len() == 5 {
+            break;
+        }
+    }
+    mixes
+}
+
+fn mix_card(app: &mut App, ui: &mut Ui, mix: &LocalMix, n: usize) {
+    use egui::Color32;
+    let p = app.palette;
+    let (rect, response) = ui.allocate_exact_size(vec2(CARD, HEIGHT), Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &mix.title));
+    crate::autoscroll::row(ui, &response);
+    theme::focus_ring(ui, &response);
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let hovered = ui.rect_contains_pointer(rect);
+    let cover = Rect::from_min_size(rect.min + Vec2::splat(PAD), Vec2::splat(ART));
+    if hovered {
+        ui.painter().rect_filled(rect, 6., p.surface_hover);
+        widgets::paint_shadow(ui, &p, cover, 6.);
+    }
+    widgets::paint_cover(
+        ui,
+        &p,
+        mix.seed().image(app.art_px(ART)),
+        cover,
+        6.,
+        Icon::Music,
+        Some(app.backend.art()),
+    );
+    let stripe = Rect::from_min_size(cover.left_bottom() + vec2(4., -30.), vec2(ART - 8., 22.));
+    let [r, g, b] = [
+        [0, 238, 235],
+        [242, 251, 43],
+        [255, 83, 60],
+        [248, 150, 209],
+        [204, 255, 90],
+    ][n % 5];
+    ui.painter()
+        .rect_filled(stripe, 0., Color32::from_rgb(r, g, b));
+    let title = widgets::ellipsized(
+        ui,
+        &mix.title,
+        theme::bold(15.),
+        Color32::BLACK,
+        stripe.width() - 6.,
+        1,
+    );
+    ui.painter().galley(
+        pos2(stripe.left() + 3., stripe.center().y - title.size().y * 0.5),
+        title,
+        Color32::BLACK,
+    );
+    let caption = widgets::ellipsized(ui, &mix.caption, theme::medium(14.), p.text, ART, 2);
+    ui.painter()
+        .galley(cover.left_bottom() + vec2(0., 12.), caption, p.text);
+    let play = hovered
+        && theme::circle_button_in_cell(
+            ui,
+            response.id.with("play"),
+            Rect::from_center_size(cover.max - Vec2::splat(32.), Vec2::splat(48.)),
+            Icon::PlayFilled,
+            48.,
+            p.text,
+            p.text_hover(),
+            p.window,
+            &gettext(app.locale, "Play"),
+        )
+        .clicked();
+    if play {
+        mix.play(app);
+    } else if response.clicked() {
+        let id = Id::unique("selected-home-mix");
+        ui.ctx().data_mut(|d| {
+            if d.get_temp::<String>(id).as_ref() == Some(&mix.seed().uri) {
+                d.remove::<String>(id);
+            } else {
+                d.insert_temp(id, mix.seed().uri.clone());
+            }
+        });
+    }
+    response.on_hover_text(if app.locale == crate::i18n::Locale::Russian {
+        "Подборка Spotirust по твоей истории и медиатеке"
+    } else {
+        "Spotirust selection from your history and library"
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::models::{ArtistRef, Image};
+
+    fn sample(id: &str, artist: &str) -> Track {
+        Track {
+            uri: format!("spotify:track:{id}"),
+            artists: vec![ArtistRef {
+                name: artist.into(),
+                ..Default::default()
+            }],
+            album: Some(Album {
+                images: vec![Image {
+                    url: id.into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn local_mix_seeds_are_unique_and_prioritize_the_same_artist() {
+        let pool = [
+            sample("1", "A"),
+            sample("2", "B"),
+            sample("3", "A"),
+            sample("1", "A"),
+        ];
+        let mixes = build_mixes(pool.iter(), true);
+        assert_eq!(mixes.len(), 2);
+        assert_eq!(mixes[0].tracks.len(), 3);
+        assert_eq!(mixes[0].seed().uri, pool[0].uri);
+        assert_eq!(mixes[0].tracks[1].uri, pool[2].uri);
+        assert_eq!(mixes[1].seed().uri, pool[1].uri);
+    }
+
+    #[test]
+    fn unplayable_or_local_items_do_not_fill_a_short_mix() {
+        let mut pool = [
+            sample("1", "A"),
+            sample("2", "B"),
+            sample("3", "C"),
+            sample("4", "D"),
+        ];
+        pool[2].is_playable = Some(false);
+        pool[3].is_local = true;
+        assert!(build_mixes(pool.iter(), false).is_empty());
+    }
 }

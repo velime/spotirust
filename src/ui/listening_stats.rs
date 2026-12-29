@@ -22,13 +22,117 @@ const PLAYED: usize = 100;
 /// Artists whose portraits are asked for at a time.
 const PORTRAITS: usize = 50;
 
+fn transfers(app: &mut App, ui: &mut Ui) {
+    let palette = app.palette;
+    let pending = app.history_import.busy();
+    let running = app.history_sync.active;
+    let enabled = !pending && (running || (!app.recents.loading && app.network_reachable));
+    let label = if running {
+        "Остановить"
+    } else if app.history_sync.more && app.recents.can_load_more() {
+        "Загрузить ещё"
+    } else {
+        "Обновить из Spotify"
+    };
+    ui.horizontal_wrapped(|ui| {
+        let sync = ui
+            .add_enabled_ui(enabled, |ui| theme::pill_button(ui, &palette, label, false))
+            .inner
+            .on_hover_text("До 20 страниц недавних прослушиваний за раз.");
+        if sync.clicked() {
+            if running {
+                app.stop_history_sync();
+            } else {
+                app.start_history_sync();
+                app.history_dashboard = Some(false);
+            }
+        }
+        let pick = ui
+            .add_enabled_ui(!pending && !running, |ui| {
+                theme::pill_button(ui, &palette, "Импорт ZIP / JSON", false)
+            })
+            .inner
+            .on_hover_text(concat!(
+                "Выбери ZIP из Spotify или файлы Streaming_History_Audio*.json. ",
+                "Импортируются только треки, время и музыкальные метаданные."
+            ));
+        if pick.clicked() {
+            let account = app.user_id().map(str::to_owned);
+            app.history_import.pick(&app.log, account);
+            ui.ctx().request_repaint();
+        }
+        let archive = ui.link("Получить архив Spotify").on_hover_text(
+            "Запроси расширенную историю прослушиваний — Extended Streaming History.",
+        );
+        if archive.clicked() {
+            app.actions.push(Action::OpenUrl(
+                "https://www.spotify.com/account/privacy/".into(),
+            ));
+        }
+        if pending || running {
+            theme::spinner(ui, 16., palette.text);
+        }
+    });
+    if !app.history_sync.message.is_empty() {
+        theme::paragraph(ui, &app.history_sync.message, palette.secondary);
+        if let Some(error) = &app.recents.error {
+            theme::paragraph(
+                ui,
+                &widgets::sanitize_error_message(error, app.locale),
+                palette.secondary,
+            );
+        }
+    }
+    if !app.history_import.message.is_empty() {
+        theme::paragraph(ui, &app.history_import.message, palette.secondary);
+    }
+}
+
+pub(super) fn tools(app: &mut App, ui: &mut Ui, dashboard: bool) {
+    let p = app.palette;
+    let label = if dashboard {
+        "Вся статистика"
+    } else {
+        "Недавние"
+    };
+    if theme::pill_button(ui, &p, label, false).clicked() {
+        app.history_dashboard = Some(!dashboard);
+    }
+    let id = egui::Id::unique("stats-import");
+    let settings = theme::icon_button(
+        ui,
+        Icon::Settings,
+        18.,
+        p.secondary,
+        p.text,
+        "История Spotify и импорт ZIP / JSON",
+    );
+    if settings.clicked() {
+        ui.data_mut(|d| {
+            let show = !d.get_temp::<bool>(id).unwrap_or_default();
+            d.insert_temp(id, show);
+        });
+    }
+}
+
+pub(super) fn transfer_panel(app: &mut App, ui: &mut Ui) {
+    if ui.data(|d| {
+        d.get_temp::<bool>(egui::Id::unique("stats-import"))
+            .unwrap_or_default()
+    }) || app.history_import.busy()
+        || app.history_sync.active
+        || app.log.listens().is_empty() && app.recents.items.is_empty()
+    {
+        transfers(app, ui);
+    }
+}
+
 pub fn page(app: &mut App, ui: &mut Ui) {
     let palette = app.palette;
     let locale = app.locale;
     let view = app.stats_view;
     let report = snapshot(app, ui, view);
-    let id = ui.make_persistent_id("stats-dashboard");
-    let dashboard = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(
+    let dashboard = app.history_dashboard.unwrap_or(
         report.history.is_empty()
             && matches!(app.page(), Page::Stats)
             && (app
@@ -39,16 +143,6 @@ pub fn page(app: &mut App, ui: &mut Ui) {
                 || !app.recents.items.is_empty()
                 || !app.plays.plays().is_empty()),
     );
-    ui.horizontal_wrapped(|ui| {
-        for (on, label) in [
-            (true, "Listening Stats · История"),
-            (false, "Статистика клиента"),
-        ] {
-            if theme::pill_button(ui, &palette, label, on == dashboard).clicked() {
-                ui.data_mut(|d| d.insert_temp(id, on));
-            }
-        }
-    });
     if dashboard {
         super::stats_dashboard::show(app, ui);
         return;
@@ -56,6 +150,7 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     look_up(app, view.tab, &report);
     ui.add_space(12.0);
     header(app, ui, view);
+    transfer_panel(app, ui);
     ui.add_space(8.0);
     let tabs = [
         (Tab::Overview, gettext(locale, "Overview")),
@@ -174,6 +269,7 @@ fn header(app: &mut App, ui: &mut Ui, view: View) {
     };
     let choices = |app: &mut App, ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
+        tools(app, ui, false);
         let periods = Period::ALL.map(|period| (period, period_name(locale, period)));
         if let Some(period) = choice(ui, &palette, &periods, view.period) {
             app.actions
@@ -190,7 +286,7 @@ fn header(app: &mut App, ui: &mut Ui, view: View) {
                 .push(Action::SetStatsView(View { order, ..view }));
         }
     };
-    if ui.available_width() < 760.0 {
+    if ui.available_width() < 890.0 {
         title(ui);
         ui.horizontal_wrapped(|ui| choices(app, ui));
         return;

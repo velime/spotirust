@@ -126,11 +126,10 @@ mod adapter {
         // SAFETY: the native worker joins its callbacks before returning.
         let state = unsafe { &(*context.cast::<Context>()).state };
         #[cfg(windows)]
-        let cable = state.cable;
+        let mode = u32::from(state.cable) * 4 + u32::from(state.session_eq) * 8;
         #[cfg(not(windows))]
-        let cable = false;
-        (u32::from(cable) << 2)
-            | u32::from(state.stop.load(Ordering::Acquire))
+        let mode = 0;
+        mode | u32::from(state.stop.load(Ordering::Acquire))
             | (u32::from(state.playing.load(Ordering::Acquire)) << 1)
     }
     extern "C" fn process(context: *mut c_void, data: *mut f32, count: usize, rate: u32) {
@@ -142,7 +141,7 @@ mod adapter {
             #[cfg(target_os = "macos")]
             let volume = context.state.output_volume.percent();
             #[cfg(not(target_os = "macos"))]
-            let volume = if context.state.cable {
+            let volume = if context.state.cable || context.state.session_eq {
                 100
             } else {
                 context.state.volume.load(Ordering::Relaxed)
@@ -185,15 +184,17 @@ mod adapter {
         };
         #[cfg(windows)]
         let state = State {
+            session_eq: !output_volume.cable()
+                && output_volume.0.session_eq.load(Ordering::Acquire),
             cable: output_volume.cable() && crate::soloist::cable_available(),
             ..state
         };
         #[cfg(windows)]
-        let process_output = state.cable;
+        let process_output = state.cable || state.session_eq;
         #[cfg(windows)]
         output_volume
             .0
-            .cable_active
+            .processing_output
             .store(process_output, Ordering::Release);
         #[cfg(not(windows))]
         let process_output = true;

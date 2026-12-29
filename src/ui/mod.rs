@@ -17,7 +17,7 @@ pub mod library;
 mod line;
 pub mod listening_stats;
 pub mod login;
-mod lyrics;
+pub(crate) mod lyrics;
 pub mod new_releases;
 pub mod palette;
 pub mod player_bar;

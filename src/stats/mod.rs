@@ -5,6 +5,7 @@
 //! month. Plays on other devices come from Spotify's list of recent plays,
 //! which does not say how long they lasted.
 
+pub mod archive;
 pub mod artists;
 pub mod report;
 
@@ -136,7 +137,7 @@ pub struct Loaded {
 }
 
 /// Every play this computer knows of.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Log {
     folder: PathBuf,
     /// The folder has been read. Until then nothing is written over it.
@@ -289,7 +290,15 @@ impl Log {
 
     fn month(&self, name: &str) -> Month {
         let mut month = Month::default();
-        for listen in self.listens.iter().filter(|l| month_of(l.at) == name) {
+        // The log is sorted by date. A full export can contain hundreds of
+        // months, so avoid scanning every past play on each write.
+        let first = self
+            .listens
+            .partition_point(|l| month_of(l.at).as_str() < name);
+        let last = self
+            .listens
+            .partition_point(|l| month_of(l.at).as_str() <= name);
+        for listen in &self.listens[first..last] {
             let uri = listen.uri.to_string();
             if let Some(song) = self.songs.get(&listen.uri) {
                 month

@@ -125,8 +125,6 @@ pub struct Report {
 
 /// How many artists, from the most heard, are worth a search for their genre.
 const SORTED: usize = 200;
-/// Plays shown in the history.
-const HISTORY: usize = 200;
 
 /// How long a play lasted: what was heard, or the whole song when unknown.
 pub fn heard(listen: &Listen, song: &Song) -> u64 {
@@ -135,7 +133,12 @@ pub fn heard(listen: &Listen, song: &Song) -> u64 {
 
 /// Whether enough of the song was heard for it to be a play, not a skip.
 pub fn counts(listen: &Listen, song: &Song) -> bool {
-    let least = crate::history::counts_after(song.duration_ms).as_millis() as u64;
+    // Spotify exports actual play time but not the track's duration.
+    let least = if song.duration_ms == 0 {
+        30_000
+    } else {
+        crate::history::counts_after(song.duration_ms).as_millis() as u64
+    };
     listen
         .heard_ms
         .is_none_or(|heard| u64::from(heard) >= least)
@@ -156,6 +159,20 @@ pub fn report(
     let mut artists: HashMap<String, Row> = HashMap::new();
     let mut albums: HashMap<String, Row> = HashMap::new();
     let mut by_genre: HashMap<String, Row> = HashMap::new();
+    // Extended history gives names without artist IDs. Use the same row
+    // as known Spotify tracks only if the name identifies a single artist.
+    let mut ids = HashMap::<&str, Option<&str>>::new();
+    for artist in log.songs.values().flat_map(|song| &song.artists) {
+        if let Some(id) = artist.id.as_deref() {
+            ids.entry(&artist.name)
+                .and_modify(|held| {
+                    if *held != Some(id) {
+                        *held = None;
+                    }
+                })
+                .or_insert(Some(id));
+        }
+    }
     for listen in log.listens().iter().rev() {
         let Some(song) = log.song(&listen.uri) else {
             continue;
@@ -176,9 +193,8 @@ pub fn report(
         report.hours[local.hour() as usize] += ms;
         report.weekdays[day.weekday().to_monday_zero_offset() as usize] += ms;
         days.insert(day);
-        if report.history.len() < HISTORY {
-            report.history.push(listen.clone());
-        }
+        // The UI virtualizes these rows, including older imported plays.
+        report.history.push(listen.clone());
         let add = |rows: &mut HashMap<String, Row>, key: String, row: &dyn Fn() -> Row| {
             let row = rows.entry(key).or_insert_with(row);
             row.plays += plays;
@@ -211,7 +227,11 @@ pub fn report(
         let mut credited = HashSet::new();
         let mut kinds: Vec<&String> = Vec::new();
         for artist in &song.artists {
-            let uri = artist.id.as_ref().map(|id| format!("spotify:artist:{id}"));
+            let id = artist
+                .id
+                .as_deref()
+                .or_else(|| ids.get(artist.name.as_str()).copied().flatten());
+            let uri = id.map(|id| format!("spotify:artist:{id}"));
             let key = uri.clone().unwrap_or_else(|| artist.name.clone());
             if !credited.insert(key.clone()) {
                 continue;
@@ -222,7 +242,7 @@ pub fn report(
                 image: song.image.clone(),
                 ..Row::default()
             });
-            let known = artist.id.as_ref().and_then(|id| genres.get(id));
+            let known = id.and_then(|id| genres.get(id));
             for genre in known.into_iter().flatten() {
                 if !kinds.contains(&genre) {
                     kinds.push(genre);
@@ -290,6 +310,36 @@ mod tests {
             ("none".to_string(), vec![]),
         ]);
         report(log, &genres, period, order, today(), &TimeZone::UTC)
+    }
+
+    #[test]
+    fn all_time_history_keeps_every_play_and_matches_unambiguous_names() {
+        let mut log = Log::default();
+        let mut exported = song("Exported", "Ann", "One", 0);
+        exported.artists[0].id = None;
+        for i in 0..250 {
+            log.add(
+                "spotify:track:l",
+                exported.clone(),
+                at(today(), 9) + 60 * i,
+                45_000,
+            );
+        }
+        log.add(
+            "spotify:track:k",
+            song("Known", "Ann", "Two", 60),
+            at(today(), 18),
+            60_000,
+        );
+        let full = made(&log, Period::All, Order::Time);
+        assert_eq!(full.history.len(), 251);
+        assert_eq!(full.artists.len(), 1);
+        assert_eq!(full.artists[0].plays, 251);
+        assert_eq!(full.artists[0].uri, "spotify:artist:ann");
+        let mut other = song("Other", "Ann", "Three", 60);
+        other.artists[0].id = Some("different".into());
+        log.add("spotify:track:o", other, at(today(), 19), 60_000);
+        assert_eq!(made(&log, Period::All, Order::Time).artists.len(), 3);
     }
 
     #[test]

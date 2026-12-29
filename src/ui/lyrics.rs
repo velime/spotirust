@@ -10,6 +10,10 @@ use crate::theme::{self, Icon};
 
 use super::widgets;
 
+mod plus;
+pub use plus::PlusSettings;
+pub(crate) use plus::plus_options;
+
 const LINE_GAP: f32 = 10.0;
 /// The gap between lines in full screen, wider than the panel's.
 const FULLSCREEN_LINE_GAP: f32 = 27.0;
@@ -569,7 +573,9 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                         }
                         ui.add_space(40.);
                     }
-                    if !matches!(app.page(), Page::Lyrics) {
+                    if matches!(app.page(), Page::Lyrics) {
+                        plus::preview(app, ui);
+                    } else {
                         Frame::new()
                             .inner_margin(Margin::symmetric(16, 0))
                             .show(ui, |ui| {
@@ -706,74 +712,79 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         );
         return;
     };
-    let lyrics = match &app.lyrics {
-        Loadable::NotLoaded | Loadable::Loading => {
-            if !app.network_reachable {
-                widgets::empty_state(
-                    ui,
-                    &palette,
-                    Icon::WifiOff,
-                    &gettext(app.locale, "You're offline"),
-                    &gettext(
-                        app.locale,
-                        "Spotifast will reconnect automatically when your connection returns.",
-                    ),
-                );
-            } else {
-                widgets::loading_row(ui, &palette, app.locale);
+    let lyrics = if let Some(custom) = plus::local(ui, &now.uri) {
+        custom.as_ref().clone()
+    } else {
+        match &app.lyrics {
+            Loadable::NotLoaded | Loadable::Loading => {
+                if !app.network_reachable {
+                    widgets::empty_state(
+                        ui,
+                        &palette,
+                        Icon::WifiOff,
+                        &gettext(app.locale, "You're offline"),
+                        &gettext(
+                            app.locale,
+                            "Spotifast will reconnect automatically when your connection returns.",
+                        ),
+                    );
+                } else {
+                    widgets::loading_row(ui, &palette, app.locale);
+                }
+                return;
             }
-            return;
-        }
-        Loadable::Failed(error) => {
-            if !app.network_reachable {
+            Loadable::Failed(error) => {
+                if !app.network_reachable {
+                    widgets::empty_state(
+                        ui,
+                        &palette,
+                        Icon::WifiOff,
+                        &gettext(app.locale, "You're offline"),
+                        &gettext(
+                            app.locale,
+                            "Spotifast will reconnect automatically when your connection returns.",
+                        ),
+                    );
+                    return;
+                }
+                let message = gettext(
+                    app.locale,
+                    // Translators: Keep {error} unchanged. It is the original failure detail.
+                    "Couldn't fetch the lyrics: {error}",
+                )
+                .replace("{error}", error);
+                ui.add_space(8.0);
+                theme::text(ui, message, theme::regular(13.0), palette.secondary);
+                ui.add_space(8.0);
+                if theme::pill_button(ui, &palette, &gettext(app.locale, "Try again"), false)
+                    .clicked()
+                {
+                    app.request_lyrics();
+                }
+                return;
+            }
+            Loadable::Loaded(None) => {
                 widgets::empty_state(
                     ui,
                     &palette,
-                    Icon::WifiOff,
-                    &gettext(app.locale, "You're offline"),
-                    &gettext(
-                        app.locale,
-                        "Spotifast will reconnect automatically when your connection returns.",
-                    ),
+                    Icon::Mic,
+                    &gettext(app.locale, "No lyrics"),
+                    &gettext(app.locale, "No lyrics found for this track."),
                 );
                 return;
             }
-            let message = gettext(
-                app.locale,
-                // Translators: Keep {error} unchanged. It is the original failure detail.
-                "Couldn't fetch the lyrics: {error}",
-            )
-            .replace("{error}", error);
-            ui.add_space(8.0);
-            theme::text(ui, message, theme::regular(13.0), palette.secondary);
-            ui.add_space(8.0);
-            if theme::pill_button(ui, &palette, &gettext(app.locale, "Try again"), false).clicked()
-            {
-                app.request_lyrics();
+            Loadable::Loaded(Some(lyrics)) if lyrics.instrumental => {
+                widgets::empty_state(
+                    ui,
+                    &palette,
+                    Icon::Music,
+                    &gettext(app.locale, "Instrumental"),
+                    &gettext(app.locale, "No timed lyrics for this track."),
+                );
+                return;
             }
-            return;
+            Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
         }
-        Loadable::Loaded(None) => {
-            widgets::empty_state(
-                ui,
-                &palette,
-                Icon::Mic,
-                &gettext(app.locale, "No lyrics"),
-                &gettext(app.locale, "No lyrics found for this track."),
-            );
-            return;
-        }
-        Loadable::Loaded(Some(lyrics)) if lyrics.instrumental => {
-            widgets::empty_state(
-                ui,
-                &palette,
-                Icon::Music,
-                &gettext(app.locale, "Instrumental"),
-                &gettext(app.locale, "No timed lyrics for this track."),
-            );
-            return;
-        }
-        Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
     };
 
     let synced = lyrics.synced && !app.settings.lyrics_plain;
@@ -1658,48 +1669,53 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
         );
         return;
     };
-    let lyrics = match &app.lyrics {
-        Loadable::NotLoaded | Loadable::Loading => {
-            widgets::loading_row(ui, &palette, app.locale);
-            return;
-        }
-        Loadable::Failed(error) => {
-            let message = gettext(
-                app.locale,
-                // Translators: Keep {error} unchanged. It is the original failure detail.
-                "Couldn't fetch the lyrics: {error}",
-            )
-            .replace("{error}", error);
-            ui.add_space(8.0);
-            theme::text(ui, message, theme::regular(13.0), palette.text);
-            ui.add_space(8.0);
-            if theme::pill_button(ui, &palette, &gettext(app.locale, "Try again"), false).clicked()
-            {
-                app.actions.push(Action::RetryLyrics);
+    let lyrics = if let Some(custom) = plus::local(ui, &now.uri) {
+        custom.as_ref().clone()
+    } else {
+        match &app.lyrics {
+            Loadable::NotLoaded | Loadable::Loading => {
+                widgets::loading_row(ui, &palette, app.locale);
+                return;
             }
-            return;
+            Loadable::Failed(error) => {
+                let message = gettext(
+                    app.locale,
+                    // Translators: Keep {error} unchanged. It is the original failure detail.
+                    "Couldn't fetch the lyrics: {error}",
+                )
+                .replace("{error}", error);
+                ui.add_space(8.0);
+                theme::text(ui, message, theme::regular(13.0), palette.text);
+                ui.add_space(8.0);
+                if theme::pill_button(ui, &palette, &gettext(app.locale, "Try again"), false)
+                    .clicked()
+                {
+                    app.actions.push(Action::RetryLyrics);
+                }
+                return;
+            }
+            Loadable::Loaded(None) => {
+                widgets::empty_state(
+                    ui,
+                    &palette,
+                    Icon::Mic,
+                    &gettext(app.locale, "No lyrics"),
+                    &gettext(app.locale, "No lyrics found for this track."),
+                );
+                return;
+            }
+            Loadable::Loaded(Some(lyrics)) if lyrics.instrumental => {
+                widgets::empty_state(
+                    ui,
+                    &palette,
+                    Icon::Music,
+                    &gettext(app.locale, "Instrumental"),
+                    &gettext(app.locale, "No timed lyrics for this track."),
+                );
+                return;
+            }
+            Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
         }
-        Loadable::Loaded(None) => {
-            widgets::empty_state(
-                ui,
-                &palette,
-                Icon::Mic,
-                &gettext(app.locale, "No lyrics"),
-                &gettext(app.locale, "No lyrics found for this track."),
-            );
-            return;
-        }
-        Loadable::Loaded(Some(lyrics)) if lyrics.instrumental => {
-            widgets::empty_state(
-                ui,
-                &palette,
-                Icon::Music,
-                &gettext(app.locale, "Instrumental"),
-                &gettext(app.locale, "No timed lyrics for this track."),
-            );
-            return;
-        }
-        Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
     };
 
     let synced = lyrics.synced && !app.settings.lyrics_plain;
@@ -2340,7 +2356,10 @@ fn controls(app: &mut App, ui: &mut egui::Ui) {
                 "Настройки текста",
             );
             egui::Popup::menu(&settings).show(|ui| {
-                super::extensions::lyrics_options(app, ui);
+                ui.set_width(326.);
+                egui::ScrollArea::vertical()
+                    .max_height(380.)
+                    .show(ui, |ui| plus_options(app, ui));
             });
             if matches!(app.page(), Page::Lyrics)
                 && theme::icon_button(ui, Icon::Expand, 17., p.text, p.text, "На весь экран")
@@ -2352,18 +2371,9 @@ fn controls(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 pub fn page(app: &mut App, ui: &mut egui::Ui) {
-    controls(app, ui);
-    if app.show_lyrics_timing && timed_song(app).is_some() {
-        let palette = app.palette;
-        ui.horizontal(|ui| timing_controls(app, ui, &palette));
-    }
-    ui.add_space(12.);
-    let height = (ui.clip_rect().height() - 110.).max(170.);
-    ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
-        ui.set_max_height(height);
-        fullscreen_contents(app, ui);
-    });
+    plus::page(app, ui);
 }
+
 pub fn credits(app: &mut App, ui: &mut egui::Ui, item: &crate::api::models::PlayableItem) {
     let p = app.palette;
     theme::text(ui, "Сведения", theme::bold(22.), p.text);

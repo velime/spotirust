@@ -387,7 +387,11 @@ pub fn actions_row(
         if let Some(uri) = &actions.play_uri {
             let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
             let now_playing_here = context_here && app.believed_playing();
-            let is_filtered = filter.as_ref().is_some_and(|f| !f.trim().is_empty());
+            let is_filtered = filter.as_ref().is_some_and(|f| !f.trim().is_empty())
+                || (app.page() == &Page::LikedSongs
+                    && ui
+                        .data(|d| d.get_temp::<String>(egui::Id::unique("liked-chip")))
+                        .is_some_and(|chip| !chip.is_empty()));
             // A radio is mixed afresh each time Spotify is asked, so it
             // always plays the songs on screen.
             let play_view = actions.view.is_some()
@@ -601,6 +605,7 @@ pub fn actions_row(
                     let sort = app.table_sorts.get(&page).copied();
                     let name = match sort.map(|s| s.column) {
                         Some(SortColumn::Title) => "По названию",
+                        Some(SortColumn::Artist) => "По исполнителю",
                         Some(SortColumn::Album) => "По альбому",
                         Some(SortColumn::Duration) => "По длительности",
                         Some(SortColumn::Index) => "По порядку",
@@ -612,6 +617,7 @@ pub fn actions_row(
                         for (label, col) in [
                             ("По дате добавления", SortColumn::Added),
                             ("По названию", SortColumn::Title),
+                            ("По исполнителю", SortColumn::Artist),
                             ("По альбому", SortColumn::Album),
                             ("По длительности", SortColumn::Duration),
                         ] {
@@ -4260,27 +4266,23 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         ui.data_mut(|d| d.insert_temp(key, choices.clone()));
         choices
     };
-    egui::ScrollArea::horizontal()
-        .id_salt("liked-chips")
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for label in ["Все", "До 3 минут", "От 5 минут", "Без отметки E"]
-                    .into_iter()
-                    .chain(choices.iter().take(14).map(|(k, _)| k.as_str()))
-                {
-                    let value = if label == "Все" { "" } else { label };
-                    if theme::pill_button(ui, &palette, label, chip == value).clicked() {
-                        chip = if chip == value {
-                            String::new()
-                        } else {
-                            value.to_owned()
-                        };
-                        ui.data_mut(|d| d.insert_temp(chip_id, chip.clone()));
-                    }
-                }
-            });
-        });
+    widgets::chip_row(ui, chip_id.with("chips"), palette.window, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for label in ["Все", "До 3 минут", "От 5 минут", "Без отметки E"]
+            .into_iter()
+            .chain(choices.iter().take(14).map(|(k, _)| k.as_str()))
+        {
+            let value = if label == "Все" { "" } else { label };
+            if theme::pill_button(ui, &palette, label, chip == value).clicked() {
+                chip = if chip == value {
+                    String::new()
+                } else {
+                    value.to_owned()
+                };
+                ui.data_mut(|d| d.insert_temp(chip_id, chip.clone()));
+            }
+        }
+    });
     ui.add_space(6.);
     let uris: Arc<[String]> = items
         .iter()

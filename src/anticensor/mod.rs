@@ -86,7 +86,30 @@ fn age(time: SystemTime) -> Duration {
     SystemTime::now().duration_since(time).unwrap_or_default()
 }
 
+pub(crate) fn check_local(path: &Path, duration_ms: u32) -> Result<(), &'static str> {
+    let length = swap::length_ms(path).map_err(|_| "Не удалось декодировать файл.")?;
+    if duration_ms == 0 || length.abs_diff(duration_ms) > swap::LENGTH_TOLERANCE_MS {
+        return Err("Длительность отличается более чем на 3 секунды.");
+    }
+    Ok(())
+}
+
 impl Service {
+    /// Local overrides take precedence, without placing the files in the managed cache.
+    pub fn with_files(
+        folder: PathBuf,
+        files: &std::collections::BTreeMap<String, PathBuf>,
+    ) -> Arc<Self> {
+        let service = Self::new(folder);
+        lock(&service.songs).extend(
+            files
+                .iter()
+                .filter(|(uri, path)| uri.starts_with("spotify:track:") && path.is_absolute())
+                .map(|(uri, path)| (uri.clone(), Found::Ready(path.clone()))),
+        );
+        service
+    }
+
     /// Does nothing until [`Self::connect`].
     pub fn new(folder: PathBuf) -> Arc<Self> {
         Arc::new(Self {

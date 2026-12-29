@@ -169,23 +169,46 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 ui.add_space(32.0);
             }
 
-            // Discography.
-            theme::section_title(
-                ui,
-                &palette,
-                &gettext(
-                    locale,
-                    if locale == Locale::Russian {
-                        "Music"
-                    } else {
-                        "Discography"
-                    },
-                ),
+            // Keep the release overview to one row, like the Home shelves.
+            let expand_id = ui.make_persistent_id(("discography-expanded", id));
+            let mut expanded = ui
+                .data(|d| d.get_temp::<bool>(expand_id))
+                .unwrap_or_default();
+            let title = gettext(
+                locale,
+                if locale == Locale::Russian {
+                    "Music"
+                } else {
+                    "Discography"
+                },
             );
+            ui.horizontal(|ui| {
+                theme::section_title(ui, &palette, &title);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let action = if expanded {
+                        gettext(locale, "Show less")
+                    } else {
+                        gettext(locale, "Show all")
+                    };
+                    if theme::link(ui, action, theme::bold(14.0), palette.text).clicked() {
+                        expanded = !expanded;
+                        ui.data_mut(|d| d.insert_temp(expand_id, expanded));
+                    }
+                });
+            });
             ui.add_space(6.0);
             let labels: Vec<_> = DiscographyFilter::ALL
                 .iter()
-                .map(|f| (*f, f.label(locale)))
+                .map(|f| {
+                    (
+                        *f,
+                        if locale == Locale::Russian && *f == DiscographyFilter::All && !expanded {
+                            std::borrow::Cow::Borrowed("Популярные релизы")
+                        } else {
+                            f.label(locale)
+                        },
+                    )
+                })
                 .collect();
             let options: Vec<(DiscographyFilter, &str)> = labels
                 .iter()
@@ -200,7 +223,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
             ui.add_space(10.0);
             // Reserve the previous list's height while a new category loads.
             // Its cards disappear immediately so they always match the chip.
-            let height_id = ui.make_persistent_id(("discography-height", id));
+            let height_id = ui.make_persistent_id(("discography-height", id, expanded));
             let list = page.albums.get(page.filter.groups());
             let loading = cached.is_none()
                 && list.is_none_or(|list| !list.loaded_once && list.error.is_none());
@@ -222,7 +245,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     ui.set_min_height(previous.map_or(0.0, |(height, _)| height));
                 }
                 if !local_releases.is_empty() {
-                    releases(app, ui, &local_releases, "Сохранённые и недавние релизы");
+                    theme::subtle(
+                        ui,
+                        &palette,
+                        if locale == Locale::Russian {
+                            "Сохранённые и недавние релизы"
+                        } else {
+                            "Saved and recent releases"
+                        },
+                    );
+                    let albums: Vec<_> = local_releases.iter().collect();
+                    discography_cards(app, ui, id, page.filter, expanded, &albums);
                     if let Some(err) = list.and_then(|l| l.error.as_deref()) {
                         theme::subtle(ui, &palette, &widgets::sanitize_error_message(err, locale));
                     }
@@ -240,60 +273,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                             .iter()
                             .filter(|album| seen.insert(album.name.to_lowercase()))
                             .collect();
-                        widgets::grid(ui, |ui| {
-                            for album in &albums {
-                                let subtitle = format!(
-                                    "{} • {}",
-                                    album.year().unwrap_or(""),
-                                    app.album_kind_label(album)
-                                );
-                                let context_here = app.playing_context_uri().as_deref()
-                                    == Some(album.uri.as_str());
-                                let playing_here = context_here && app.believed_playing();
-                                let card_art = app.art_px(widgets::CARD_ART);
-                                let card = widgets::card(
-                                    ui,
-                                    app,
-                                    pick_image(&album.images, card_art),
-                                    &album.name,
-                                    subtitle.trim_start_matches(" • "),
-                                    widgets::CardCover::square(playing_here),
-                                );
-                                widgets::set_album_drag(
-                                    ui.ctx(),
-                                    &card.response,
-                                    &album.uri,
-                                    &album.name,
-                                    pick_image(&album.images, card_art),
-                                );
-                                if card.play {
-                                    if context_here {
-                                        app.actions.push(Action::TogglePlay);
-                                    } else {
-                                        app.actions.push(Action::PlayContext {
-                                            uri: album.uri.clone(),
-                                            offset_uri: None,
-                                            offset_index: None,
-                                        });
-                                    }
-                                }
-                                if card.clicked {
-                                    app.actions
-                                        .push(Action::Open(Page::Album(album.id.clone())));
-                                }
-                                fastframe_ui::Menu::new()
-                                    .id(ui.make_persistent_id(("discography-menu", &album.uri)))
-                                    .show_context(&card.response, |ui| {
-                                        widgets::context_menu_items(
-                                            ui,
-                                            app,
-                                            &album.uri,
-                                            &album.name,
-                                            None,
-                                        )
-                                    });
-                            }
-                        });
+                        discography_cards(app, ui, id, page.filter, expanded, &albums);
                         if list.loading {
                             widgets::loading_row(ui, &palette, app.locale);
                         } else if let Some(error) = &list.error {
@@ -305,7 +285,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                 &palette,
                                 &gettext(locale, "Nothing in this category."),
                             );
-                        } else if list.can_load_more() {
+                        } else if expanded && list.can_load_more() {
                             ui.add_space(8.0);
                             if theme::soft_button(
                                 ui,
@@ -323,7 +303,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         albums.len()
                     }
                     _ => {
-                        let count = previous.map_or(6, |(_, count)| count.max(1));
+                        let count = if expanded {
+                            previous.map_or(6, |(_, count)| count.max(1))
+                        } else {
+                            (ui.available_width() / widgets::CARD_WIDTH)
+                                .floor()
+                                .max(1.0) as usize
+                        };
                         widgets::grid(ui, |ui| {
                             widgets::skeleton_cards_filling(
                                 ui,
@@ -348,12 +334,50 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
             }
             ui.add_space(20.0);
 
-            // Related.
-            if let Loadable::Loaded(related) = &page.related
-                && !related.is_empty()
-            {
+            artist_mixes(ui, app, artist);
+
+            // Where no related-artist data is available, show the actual credits
+            // from tracks instead. Keep a distinct title for this fallback.
+            let related = page.related.get().filter(|v| !v.is_empty());
+            let collaborators = if related.is_none() {
+                let mut seen = std::collections::HashSet::new();
+                local
+                    .as_ref()
+                    .unwrap_or(&page.top_tracks)
+                    .get()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|t| &t.artists)
+                    .filter_map(|a| {
+                        let other = a.id.as_deref()?;
+                        if other.is_empty() || other == id || !seen.insert(other) {
+                            return None;
+                        }
+                        let artist = app.known_artist(other).cloned().unwrap_or_else(|| Artist {
+                            id: other.to_owned(),
+                            name: a.name.clone(),
+                            uri: format!("spotify:artist:{other}"),
+                            ..Default::default()
+                        });
+                        Some(artist)
+                    })
+                    .take(12)
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            let title = if related.is_some() {
+                gettext(locale, "Fans also like")
+            } else {
+                std::borrow::Cow::Borrowed(if locale == Locale::Russian {
+                    "Совместные треки с исполнителями"
+                } else {
+                    "Collaborators"
+                })
+            };
+            let related = related.unwrap_or(&collaborators);
+            if !related.is_empty() {
                 let artist_label = gettext(locale, "Artist");
-                let title = gettext(locale, "Fans also like");
                 widgets::shelf(ui, &palette, locale, "related", &title, |ui| {
                     for artist in related {
                         let context_here =
@@ -824,11 +848,97 @@ fn upcoming_release(
     }
 }
 
-/// How much of the window's height the artist's picture takes, as in the
-/// Blackout theme.
-const PICTURE_HEIGHT: f32 = 0.82;
-/// The blue of Spotify's badge.
-const BADGE: Color32 = Color32::from_rgb(0x4c, 0xb3, 0xff);
+/// Include real Spotify/library playlists only. The radio destination is
+/// provided by the existing artist-station action, even without playlists.
+fn artist_mixes(ui: &mut egui::Ui, app: &mut App, artist: &Artist) {
+    let Some(station) = util::station_uri(&artist.uri) else {
+        return;
+    };
+    let name = artist.name.to_lowercase();
+    if name.trim().is_empty() {
+        return;
+    }
+    let mut ids = std::collections::HashSet::new();
+    let playlists: Vec<_> = [
+        &app.home.made_for_you,
+        &app.home.top_mixes,
+        &app.library.playlists,
+    ]
+    .into_iter()
+    .filter_map(|source| source.get())
+    .flatten()
+    .filter(|item| item.name.to_lowercase().contains(&name) && ids.insert(item.id.clone()))
+    .take(10)
+    .cloned()
+    .collect();
+    let palette = app.palette;
+    let locale = app.locale;
+    let title = if locale == Locale::Russian {
+        format!("{} и не только", artist.name)
+    } else {
+        format!("{} and more", artist.name)
+    };
+    let art_px = app.art_px(widgets::CARD_ART);
+    widgets::shelf(ui, &palette, locale, "artist-mixes", &title, |ui| {
+        let playing = app.believed_playing();
+        for playlist in playlists {
+            let current = app.playing_context_uri().as_deref() == Some(playlist.uri.as_str());
+            let card = widgets::card(
+                ui,
+                app,
+                pick_image(&playlist.images, art_px),
+                &playlist.name,
+                &gettext(locale, "Playlist"),
+                widgets::CardCover::square(current && playing),
+            );
+            if card.play {
+                app.actions.push(if current {
+                    Action::TogglePlay
+                } else {
+                    Action::PlayContext {
+                        uri: playlist.uri.clone(),
+                        offset_uri: None,
+                        offset_index: None,
+                    }
+                });
+            } else if card.clicked {
+                app.actions
+                    .push(Action::Open(Page::Playlist(playlist.id.clone())));
+            }
+            fastframe_ui::Menu::new()
+                .id(ui.make_persistent_id(("artist-playlist-menu", &playlist.uri)))
+                .show_context(&card.response, |ui| {
+                    widgets::context_menu_items(ui, app, &playlist.uri, &playlist.name, None)
+                });
+        }
+        let current = app.playing_context_uri().as_deref() == Some(station.as_str());
+        let card = widgets::card(
+            ui,
+            app,
+            pick_image(&artist.images, art_px),
+            &format!("{} · {}", artist.name, gettext(locale, "Radio")),
+            &gettext(locale, "Artist"),
+            widgets::CardCover::square(current && playing),
+        );
+        if card.play {
+            app.actions.push(if current {
+                Action::TogglePlay
+            } else {
+                Action::PlayContext {
+                    uri: station,
+                    offset_uri: None,
+                    offset_index: None,
+                }
+            });
+        } else if card.clicked {
+            app.actions
+                .push(Action::Open(Page::Radio(artist.uri.clone())));
+        }
+    });
+    ui.add_space(20.0);
+}
+
+const BADGE: Color32 = Color32::from_rgb(0xc1, 0xee, 0xca);
 
 /// The artist's picture from edge to edge, with the name on it. The portrait
 /// stands in until the wide picture arrives, or when there is none.
@@ -840,14 +950,21 @@ fn picture_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, byline: &str)
     let header = app.artist_header(&artist.uri);
     let view = ui.clip_rect();
     // Over the page's margins, up to the bar above it.
-    let top = ui.cursor().top() - 16.0;
-    let height = (view.height() * PICTURE_HEIGHT)
-        .min(view.width() * 0.75)
+    let top = ui.cursor().top();
+    // On short windows keep the actions and the Popular heading in view.
+    let compact = view.height() < 800.0;
+    let height = (view.height() * if compact { 0.80 } else { 1.0 })
+        .min(view.width() * 0.82)
         .clamp(280.0, 900.0);
+    // Reserve fixed space so loading the badge/listeners cannot shift the table.
+    let info_height = 62.0;
     let picture = Rect::from_min_max(pos2(view.left(), top), pos2(view.right(), top + height));
     let left = ui.cursor().left();
     let width = ui.available_width();
-    ui.allocate_exact_size(vec2(width, height - 16.0), Sense::hover());
+    ui.allocate_exact_size(
+        vec2(width, height + if compact { 0. } else { info_height }),
+        Sense::hover(),
+    );
     let id = ui.make_persistent_id(("artist-picture", &artist.uri));
     if let Some(url) = header.or(portrait) {
         let response = ui.interact(picture, id, Sense::click());
@@ -891,15 +1008,8 @@ fn picture_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, byline: &str)
     }
 
     let white = Color32::WHITE;
-    let line =
-        |ui: &egui::Ui, text: &str, font| widgets::ellipsized(ui, text, font, white, width, 1);
-    let mut bottom = picture.bottom() - 24.0;
-    if !byline.is_empty() {
-        let galley = line(ui, byline, theme::medium(16.0));
-        bottom -= galley.size().y;
-        ui.painter().galley(pos2(left, bottom), galley, white);
-        bottom -= 10.0;
-    }
+    let info_top = picture.bottom() - if compact { info_height } else { 0.0 };
+    let mut bottom = info_top - 4.0;
     let largest = if width > 640.0 { 96.0 } else { 64.0 };
     let name = hero_title(ui, &artist.name, white, width, largest);
     bottom -= name.size().y;
@@ -907,24 +1017,23 @@ fn picture_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, byline: &str)
     ui.painter().galley(place.min, name, white);
     ui.interact(place, id.with("name"), Sense::hover())
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, &artist.name));
-    let kind = if app.artist_verified(&artist.uri) {
-        gettext(locale, "Verified Artist")
-    } else {
-        gettext(locale, "Artist")
-    };
-    let galley = line(ui, &kind, theme::medium(14.0));
-    bottom -= galley.size().y + 4.0;
-    let mut at = pos2(left, bottom);
-    if app.artist_verified(&artist.uri) {
-        let badge = Rect::from_center_size(
-            pos2(left + 12.0, bottom + galley.size().y / 2.0),
-            egui::Vec2::splat(24.0),
-        );
+    let color = if compact { white } else { palette.text };
+    let verified = app.artist_verified(&artist.uri);
+    let at = pos2(left, info_top + 6.);
+    let (kind, offset) = if verified {
+        let badge = Rect::from_min_size(at, egui::Vec2::splat(24.));
         theme::paint_icon(ui, Icon::BadgeFilled, badge, 24.0, BADGE);
-        theme::paint_icon(ui, Icon::Check, badge, 13.0, white);
-        at.x = badge.right() + 8.0;
+        theme::paint_icon(ui, Icon::Check, badge, 13.0, Color32::BLACK);
+        (gettext(locale, "Verified Artist"), 32.)
+    } else {
+        (gettext(locale, "Artist"), 0.)
+    };
+    let galley = widgets::ellipsized(ui, &kind, theme::bold(14.0), color, width - offset, 1);
+    ui.painter().galley(at + vec2(offset, 3.), galley, color);
+    if !byline.is_empty() {
+        let galley = widgets::ellipsized(ui, byline, theme::medium(16.), color, width, 1);
+        ui.painter().galley(at + vec2(0., 32.), galley, color);
     }
-    ui.painter().galley(at, galley, white);
     ui.add_space(20.0);
 }
 
@@ -986,6 +1095,74 @@ fn local_tracks(app: &App, id: &str) -> Vec<Track> {
         .cloned()
         .collect()
 }
+fn discography_cards(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    id: &str,
+    filter: DiscographyFilter,
+    expanded: bool,
+    albums: &[&Album],
+) {
+    let draw = |ui: &mut egui::Ui| {
+        for album in albums {
+            let subtitle = format!(
+                "{} • {}",
+                album.year().unwrap_or(""),
+                app.album_kind_label(album)
+            );
+            let context_here = app.playing_context_uri().as_deref() == Some(album.uri.as_str());
+            let playing_here = context_here && app.believed_playing();
+            let card_art = app.art_px(widgets::CARD_ART);
+            let card = widgets::card(
+                ui,
+                app,
+                pick_image(&album.images, card_art),
+                &album.name,
+                subtitle.trim_start_matches(" • "),
+                widgets::CardCover::square(playing_here),
+            );
+            widgets::set_album_drag(
+                ui.ctx(),
+                &card.response,
+                &album.uri,
+                &album.name,
+                pick_image(&album.images, card_art),
+            );
+            if card.play {
+                if context_here {
+                    app.actions.push(Action::TogglePlay);
+                } else {
+                    app.actions.push(Action::PlayContext {
+                        uri: album.uri.clone(),
+                        offset_uri: None,
+                        offset_index: None,
+                    });
+                }
+            }
+            if card.clicked {
+                app.actions
+                    .push(Action::Open(Page::Album(album.id.clone())));
+            }
+            fastframe_ui::Menu::new()
+                .id(ui.make_persistent_id(("discography-menu", &album.uri)))
+                .show_context(&card.response, |ui| {
+                    widgets::context_menu_items(ui, app, &album.uri, &album.name, None)
+                });
+        }
+    };
+    if expanded {
+        widgets::grid(ui, draw);
+    } else {
+        egui::ScrollArea::horizontal()
+            .id_salt(("discography-strip", id, filter.groups()))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.horizontal(draw);
+            });
+    }
+}
+
 pub(super) fn cached_albums(app: &App, id: &str) -> Vec<Album> {
     let tracks = local_tracks(app, id);
     let mut seen = std::collections::HashSet::new();

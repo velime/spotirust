@@ -648,6 +648,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_local_override_checks_length_and_preserves_the_original_file() {
+        let folder = Folder::new();
+        let path = folder.0.join("version.flac");
+        std::fs::write(&path, flac(LENGTH)).unwrap();
+        let ms = SECONDS as u32 * 1000;
+        assert!(crate::anticensor::check_local(&path, ms).is_ok());
+        assert!(crate::anticensor::check_local(&path, ms + 3001).is_err());
+        let uri = "spotify:track:localversion";
+        let service = crate::anticensor::Service::with_files(
+            folder.0.join("cache"),
+            &[(uri.to_owned(), path.clone())].into(),
+        );
+        assert_eq!(service.ready(uri), Some(path.clone()));
+        service.refuse(uri);
+        assert_eq!(length_ms(&path).unwrap(), ms);
+    }
+
+    #[test]
     fn a_song_without_a_recording_is_left_as_it_is() {
         let mut bench = Bench::new();
         bench.track();

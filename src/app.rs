@@ -955,6 +955,9 @@ pub struct App {
     files: fastframe_file::Writer,
     /// Every play with the time it was heard. See [`crate::stats`].
     pub log: crate::stats::Log,
+    pub history_import: crate::stats::archive::Import,
+    pub history_sync: crate::stats::archive::Sync,
+    pub history_dashboard: Option<bool>,
     /// Genres and portraits of the artists in the log.
     pub known_artists: crate::stats::artists::Known,
     pub dj: dj::Dj,
@@ -1640,6 +1643,7 @@ impl App {
         backend
             .soloist_output_volume
             .set_cable(settings.soloist_cable);
+        backend.soloist_output_volume.set_session_eq(settings.soloist_session_eq);
         backend
             .soloist_output_volume
             .set(session.soloist_output_volume.unwrap_or(100));
@@ -1851,6 +1855,9 @@ impl App {
             plays,
             files: fastframe_file::Writer::new(),
             log: crate::stats::Log::new(listening_dir),
+            history_import: Default::default(),
+            history_sync: Default::default(),
+            history_dashboard: None,
             known_artists: Default::default(),
             dj: dj::Dj::new(booth),
             smart: smart_shuffle::SmartShuffle::new(session.smart_shuffle),
@@ -2622,7 +2629,7 @@ impl App {
         !self.settings.soloist_enabled
             || (self.soloist_audio
                 && (!cfg!(target_os = "windows")
-                    || self.backend.soloist_output_volume.cable_active()))
+                    || self.backend.soloist_output_volume.processing_output()))
     }
 
     /// Windows process capture can observe audio without processing its output.
@@ -5956,9 +5963,11 @@ impl App {
             self.last_eviction = now;
             self.eviction_owed = false;
             let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
-            let budget = crate::ui::extensions::art_budget(
-                self.settings.memory_sentry,
-                self.window_hidden || !focused,
+            let budget = crate::ui::extensions::cache_limit(
+                &self.settings,
+                self.window_hidden,
+                ctx.input(|i| i.viewport().minimized == Some(true)),
+                focused,
             );
             self.backend.art().trim(ctx, budget);
             self.evict_stale_pages();
@@ -8416,6 +8425,52 @@ impl App {
         }
     }
 
+    pub fn start_history_sync(&mut self) {
+        if self.recents.loading || !self.network_reachable {
+            return;
+        }
+        let account = self.user_id().map(str::to_owned);
+        let resume = self.history_sync.more
+            && self.history_sync.account == account
+            && self.recents.can_load_more()
+            && self.recents.after.is_some();
+        self.history_sync.start(account);
+        self.load_recents(!resume);
+    }
+
+    pub fn stop_history_sync(&mut self) {
+        if self.history_sync.active && self.recents.loading {
+            self.recents_generation = self.recents_generation.wrapping_add(1);
+            self.recents.loading = false;
+        }
+        self.history_sync.stop();
+    }
+
+    fn poll_history(&mut self, ctx: &egui::Context) {
+        if self.history_import.busy() {
+            let account = self.user_id().map(str::to_owned);
+            if self.history_import.poll(&mut self.log, &self.files, account.as_deref()) {
+                self.stats_view.period = crate::stats::report::Period::All;
+                self.stats_view.tab = crate::stats::report::Tab::Overview;
+                self.history_dashboard = Some(false);
+                self.storage_usage.invalidate();
+                self.toast(self.history_import.message.clone());
+            }
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+        if self.history_sync.active {
+            if !self.network_reachable || self.history_sync.account.as_deref() != self.user_id() {
+                self.stop_history_sync();
+            } else if !self.recents.loading {
+                if self.history_sync.ready() {
+                    self.load_more_recents();
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+            }
+        }
+    }
+
     pub fn load_recents(&mut self, force: bool) {
         if !self.network_reachable || self.recents.loading {
             return;
@@ -10414,8 +10469,18 @@ impl App {
                     self.recents.loading = false;
                     self.recents.loaded_once = true;
                     match result {
-                        Ok(page) => self.absorb_recents(page, limit),
-                        Err(error) => self.recents.error = Some(error.to_string()),
+                        Ok(page) => {
+                            let old_len = self.recents.items.len();
+                            self.absorb_recents(page, limit);
+                            self.history_sync.received(
+                                self.recents.items.len().saturating_sub(old_len),
+                                self.recents.after.as_deref(),
+                            );
+                        }
+                        Err(error) => {
+                            self.history_sync.stop();
+                            self.recents.error = Some(error.to_string());
+                        }
                     }
                 }
             },
@@ -17582,6 +17647,10 @@ impl App {
                 self.storage_usage.invalidate();
                 self.plays.clear();
                 self.plays.save(&self.files, &self.dirs.history_file());
+                self.stop_history_sync();
+                self.history_import = Default::default();
+                self.history_sync = Default::default();
+                self.history_dashboard = None;
                 self.log.clear(&self.files);
                 self.known_artists = Default::default();
                 self.save_known_artists();
@@ -18846,6 +18915,7 @@ impl App {
         }
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        self.poll_history(ctx);
         // Taken before the toasts are drawn, so the ages their next frame is
         // planned from are never later than the ones they were drawn at: a
         // slow frame cannot leave a fade unfinished until the next one.
@@ -19583,7 +19653,7 @@ pub fn engine_config(
         local_files: settings.local_files_folder(),
         anticensor: settings
             .anticensor
-            .then(|| crate::anticensor::Service::new(dirs.anticensor_dir())),
+            .then(|| crate::anticensor::Service::with_files(dirs.anticensor_dir(), &settings.anticensor_files)),
         booth: Default::default(),
     }
 }

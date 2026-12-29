@@ -21,6 +21,85 @@ enum CableCheck {
     Failed,
 }
 
+#[cfg(all(windows, feature = "soloist-native-audio"))]
+pub(crate) fn windows_route(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette;
+    let ctx = ui.ctx().clone();
+    let chosen = app.settings.soloist_cable;
+    let native = app.settings.soloist_session_eq;
+    let active = app.audio_processing_available();
+    let status = if native && active {
+        "Soloist · обработка WASAPI активна"
+    } else if chosen && active {
+        "Soloist · VB-CABLE → эквалайзер → основной выход Windows"
+    } else if native {
+        "WASAPI · ожидаю звук локального Soloist. При пропадании звука верни прямой вывод."
+    } else if chosen {
+        "VB-CABLE · ожидаю звук локального Soloist. Отключи мониторинг кабеля, чтобы избежать эха."
+    } else {
+        "Для EQ без кабеля Spotirust ослабляет прямой звук своего Soloist и выводит обработанный сигнал на основное устройство Windows. Возможна задержка."
+    };
+    theme::paragraph(ui, status, p.secondary);
+    let key = egui::Id::unique("eq-cable-check");
+    let state = ctx.data(|d| d.get_temp::<CableCheck>(key));
+    let mut next = None;
+    ui.horizontal_wrapped(|ui| {
+        if theme::pill_button(ui, &p, "WASAPI · без кабеля", native).clicked() && !native
+        {
+            next = Some((true, false));
+        }
+        if native || chosen {
+            if theme::pill_button(ui, &p, "Вернуть прямой звук", false).clicked() {
+                next = Some((false, false));
+            }
+        } else if state == Some(CableCheck::Ready) {
+            next = Some((false, true));
+        } else if state == Some(CableCheck::Pending) {
+            theme::spinner(ui, 18., p.text);
+        } else if theme::pill_button(ui, &p, "Подключить VB-CABLE", false).clicked() {
+            ctx.data_mut(|d| d.insert_temp(key, CableCheck::Pending));
+            let gui = ctx.clone();
+            std::thread::spawn(move || {
+                let result = if crate::soloist::cable_available() {
+                    CableCheck::Ready
+                } else {
+                    CableCheck::Failed
+                };
+                gui.data_mut(|d| {
+                    if d.get_temp::<CableCheck>(key) == Some(CableCheck::Pending) {
+                        d.insert_temp(key, result);
+                    }
+                });
+                gui.request_repaint();
+            });
+        }
+    });
+    if let Some((session, cable)) = next {
+        app.settings.soloist_cable = cable;
+        app.settings.soloist_session_eq = session;
+        app.backend.soloist_output_volume.set_cable(cable);
+        app.backend.soloist_output_volume.set_session_eq(session);
+        app.soloist_prefs_changed = Some(std::time::Instant::now());
+        app.actions.push(Action::SettingsChanged);
+        ctx.data_mut(|d| d.remove::<CableCheck>(key));
+    }
+    theme::subtle(ui, &p, "Смена режима перезапустит Soloist.");
+    if state == Some(CableCheck::Failed) {
+        theme::paragraph(
+            ui,
+            "Не удалось открыть CABLE Input или основной выход Windows.",
+            p.secondary,
+        );
+    }
+    if !native && !chosen {
+        theme::paragraph(
+            ui,
+            "При выборе VB-CABLE другие приложения смогут слушать CABLE Output.",
+            p.secondary,
+        );
+    }
+}
+
 pub fn popup(app: &mut App, ctx: &egui::Context) {
     if !app.show_equalizer {
         return;
@@ -44,7 +123,9 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
             widgets::menu_frame(&palette).show(ui, |ui| {
                 ui.set_width(width);
                 let title = gettext(locale, "Equalizer");
-                let available = app.audio_processing_available();
+                let available = app.audio_processing_available()
+                    || (cfg!(all(windows, feature = "soloist-native-audio")) && app.settings.soloist_enabled
+                      && (app.settings.soloist_cable || app.settings.soloist_session_eq));
                 ui.horizontal(|ui| {
                     ui.add_space(6.0);
                     theme::text(ui, title.as_ref(), theme::bold(16.0), palette.text);
@@ -61,45 +142,8 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                 ui.add_space(6.0);
                 #[cfg(all(windows,feature="soloist-native-audio"))]
                 if app.settings.soloist_enabled {
-                    let chosen=app.settings.soloist_cable;
-                    let message=if chosen && available {"Soloist · VB-CABLE → эквалайзер → основной выход Windows"}
-                    else if chosen {"При воспроизведении на этом Soloist звук пойдёт через VB-CABLE. Если нет сигнала, проверь устройство вывода или верни прямой звук."}
-                    else {"Для обработки звука Soloist нужен свободный VB-CABLE. Программы, слушающие CABLE Output, смогут слышать музыку. Отключи мониторинг кабеля, чтобы избежать эха. Soloist перезапустится."};
-                    theme::paragraph(ui,message,palette.secondary);
-                    // A device probe can take several frames on a busy endpoint.
-                    let key = egui::Id::unique("eq-cable-check");
-                    let state = ctx.data(|d| d.get_temp::<CableCheck>(key));
-                    let mut switch = false;
-                    if state == Some(CableCheck::Ready) {
-                        switch = !chosen;
-                    } else if state == Some(CableCheck::Pending) {
-                        theme::paragraph(ui, "Проверяю устройства…", palette.secondary);
-                    } else if theme::pill_button(ui,&palette,if chosen {"Вернуть прямой звук"} else {"Подключить VB-CABLE"}, false).clicked() {
-                        if chosen {
-                            switch = true;
-                        } else {
-                            ctx.data_mut(|d| d.insert_temp(key, CableCheck::Pending));
-                            let gui = ctx.clone();
-                            std::thread::spawn(move || {
-                                let result = if crate::soloist::cable_available() { CableCheck::Ready } else { CableCheck::Failed };
-                                gui.data_mut(|d| d.insert_temp(key, result));
-                                gui.request_repaint();
-                            });
-                        }
-                    }
-                    if switch {
-                        app.settings.soloist_cable = !chosen;
-                        app.backend.soloist_output_volume.set_cable(!chosen);
-                        app.soloist_prefs_changed = Some(std::time::Instant::now());
-                        app.actions.push(Action::SettingsChanged);
-                    }
-                    if switch || state == Some(CableCheck::Ready) {
-                        ctx.data_mut(|d| d.remove::<CableCheck>(key));
-                    }
-                    if state == Some(CableCheck::Failed) {
-                        theme::paragraph(ui,"Не удалось открыть CABLE Input или основной выход Windows. Выбери наушники или колонки основным выходом.",palette.secondary);
-                    }
-                    if !available{return;}
+                    windows_route(app,ui);
+                    if !available && !app.settings.soloist_session_eq && !app.settings.soloist_cable {return;}
                 }
                 if !available {
                     // Settings leaves the section out then, so this is the
@@ -123,7 +167,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                 }
                 // The sliders first, as the presets fill many rows and are
                 // what may scroll in a low window.
-                let room = (position.y - screen.top() - if app.settings.soloist_enabled {156.0} else {70.0}).max(120.0);
+                let room = (position.y - screen.top() - if app.settings.soloist_enabled {202.0} else {70.0}).max(120.0);
                 egui::ScrollArea::vertical()
                     .min_scrolled_height(room)
                     .max_height(room)

@@ -8043,11 +8043,10 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// The format sits under the artist, clear of the heart, and explains
-    /// itself under the pointer.
+    /// Only the two metadata lines are visible until the title is hovered.
     #[cfg(feature = "demo")]
     #[test]
-    fn the_format_sits_under_the_artist_with_its_own_tooltip() {
+    fn the_format_is_only_shown_in_the_song_title_tooltip() {
         let (ctx, mut app) = accessible_app("player-bar-badge-tooltip");
         apply_flags(&mut app, None, Some("soloist-playing"));
         app.soloist_audio = true;
@@ -8088,17 +8087,12 @@ mod tests {
                 .1
         };
         let artist = line(&now.artists[0].name);
-        let format = line("FLAC");
-        assert!(
-            format.top() >= artist.bottom() - 1.0,
-            "{format:?} {artist:?}"
-        );
-        assert!((format.left() - artist.left()).abs() < 1.0);
+        assert!(!shows(&found, "FLAC"), "{found:?}");
+        let title = line(&now.title);
         let bar = 800.0 - crate::theme::PLAYER_BAR_HEIGHT;
-        assert!(line(&now.title).top() > bar && format.bottom() < 800.0);
-        let badge = format.center();
+        assert!(title.top() > bar && artist.bottom() < 800.0);
+        let badge = title.center();
 
-        // #when the pointer rests on the format
         for _ in 0..3 {
             draw(&mut app, badge);
         }

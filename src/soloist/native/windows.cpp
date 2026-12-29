@@ -1,6 +1,6 @@
 // WASAPI process loopback includes only our owned Soloist PID and descendants.
-// Optional output only when the managed process has an active session on VB-CABLE.
-// No session volume or default endpoint changes.
+// The optional EQ route attenuates only the managed PID's render session.
+// The raw observer never changes levels. No route changes the default device.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "audio.h"
@@ -13,6 +13,7 @@
 #include <wrl.h>
 #include <wrl/implements.h>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 using namespace Microsoft::WRL;
 namespace {
@@ -38,6 +39,53 @@ struct Activation : RuntimeClass<RuntimeClassFlags<ClassicCom>, IActivateAudioIn
     }
 };
 // Friendly name is the device selector supported by Soloist.
+// Shared-mode process loopback includes channel gain. Keep a quiet reference
+// signal (-80 dB) because a muted session produces only zeros. Session gain
+// and the Windows master slider are independent of these channel levels.
+struct SessionLevels {
+    static constexpr float scale = 0.0001f;
+    ComPtr<IChannelAudioVolume> levels;
+    ComPtr<IAudioSessionControl> session;
+    std::vector<float> original, applied, current;
+    ULONGLONG readyAt = 0;
+
+    bool unchanged() {
+        return levels && SUCCEEDED(levels->GetAllVolumes(UINT32(current.size()), current.data())) &&
+               current == applied;
+    }
+    void restore() noexcept {
+        if (unchanged()) levels->SetAllVolumes(UINT32(original.size()), original.data(), nullptr);
+        levels.Reset();
+        session.Reset();
+    }
+    ~SessionLevels() { restore(); }
+    void attach(IAudioSessionControl* owner) {
+        ComPtr<IChannelAudioVolume> volume;
+        check(owner->QueryInterface(IID_PPV_ARGS(&volume)));
+        UINT count=0;
+        check(volume->GetChannelCount(&count));
+        if (!count || count > 32) throw E_INVALIDARG;
+        original.resize(count);
+        current.resize(count);
+        check(volume->GetAllVolumes(count, original.data()));
+        applied = original;
+        for (auto& level : applied) level *= scale;
+        levels=volume;
+        session=owner;
+        check(levels->SetAllVolumes(count, applied.data(), nullptr));
+        readyAt=GetTickCount64()+130; // Discard the gain ramp and old packets.
+    }
+    bool ready() {
+        if (!session) return false;
+        AudioSessionState status;
+        if (FAILED(session->GetState(&status)) || status!=AudioSessionStateActive) {
+            restore();
+            return false;
+        }
+        if (!unchanged()) throw E_ABORT;
+        return GetTickCount64() >= readyAt;
+    }
+};
 struct Output {
     ComPtr<IMMDevice> cable, speakers;
     ComPtr<IAudioClient> client;
@@ -54,11 +102,14 @@ struct Output {
         PropVariantClear(&value);
         return text;
     }
-    void open(WAVEFORMATEX& format) {
+    void open(WAVEFORMATEX& format, bool direct=false) {
         ComPtr<IMMDeviceEnumerator> devices;
         check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)));
         check(devices->GetDefaultAudioEndpoint(eRender, eMultimedia, &speakers));
         if (name(speakers.Get()).find(L"VB-Audio Virtual Cable") != std::wstring::npos) throw E_INVALIDARG;
+        if (direct) {
+            cable=speakers;
+        } else {
         ComPtr<IMMDeviceCollection> outputs;
         check(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &outputs));
         UINT count = 0;
@@ -69,6 +120,7 @@ struct Output {
             if (name(device.Get()) == L"CABLE Input (VB-Audio Virtual Cable)") { cable = device; break; }
         }
         if (!cable) throw HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        }
         check(speakers->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,&client));
         check(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -76,13 +128,14 @@ struct Output {
         check(client->GetBufferSize(&capacity));
         check(client->GetService(IID_PPV_ARGS(&sink)));
     }
-    bool owns(DWORD target) {
+    bool owns(DWORD target, SessionLevels* attenuate=nullptr) {
         ComPtr<IAudioSessionManager2> manager;
         check(cable->Activate(__uuidof(IAudioSessionManager2),CLSCTX_ALL,nullptr,&manager));
         ComPtr<IAudioSessionEnumerator> sessions;
         check(manager->GetSessionEnumerator(&sessions));
         int count=0;
         check(sessions->GetCount(&count));
+        ComPtr<IAudioSessionControl> owned;
         for(int i=0;i<count;++i) {
             ComPtr<IAudioSessionControl> base;
             ComPtr<IAudioSessionControl2> session;
@@ -90,9 +143,15 @@ struct Output {
             AudioSessionState status;
             if (SUCCEEDED(sessions->GetSession(i,&base)) && SUCCEEDED(base.As(&session))
                 && session->GetProcessId(&pid)==S_OK && pid==target &&
-                SUCCEEDED(base->GetState(&status)) && status==AudioSessionStateActive) return true;
+                SUCCEEDED(base->GetState(&status)) && status==AudioSessionStateActive) {
+                if (!attenuate) return true;
+                if (owned) return false; // Multiple live sessions cannot be mixed safely.
+                owned=base;
+            }
         }
-        return false;
+        if (!owned) return false;
+        attenuate->attach(owned.Get());
+        return true;
     }
     void write(const float* samples, UINT32 frames) {
         UINT32 used=0;
@@ -166,9 +225,11 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
             0, 0, &format, nullptr));
         check(capture.client->GetService(IID_PPV_ARGS(&capture.packets)));
         check(capture.client->SetEventHandle(capture.ready.value));
-        const bool redirect=(control(context)&4)!=0;
+        const bool direct=(control(context)&8)!=0;
+        const bool redirect=direct || (control(context)&4)!=0;
+        SessionLevels attenuation;
         Output output;
-        if (redirect) output.open(format);
+        if (redirect) output.open(format,direct);
         bool playing = false, routed = false;
         ULONGLONG verify=0;
         bool onCable=false;
@@ -179,7 +240,7 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
             if (wanted != playing) {
                 if (wanted) check(capture.client->Start());
                 else {
-                    if (redirect) {output.pause();onCable=false;verify=0;}
+                    if (redirect) {output.pause();attenuation.restore();onCable=false;verify=0;}
                     check(capture.client->Stop());
                     // Reset can succeed yet leave process loopback silent after
                     // Start on Windows. Drain pending packets without resetting
@@ -214,7 +275,21 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
                 else std::copy_n(reinterpret_cast<float *>(data), samples.size(), samples.begin());
                 check(capture.packets->ReleaseBuffer(frames));
                 if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) event(context, 2);
-                if(redirect && GetTickCount64()>=verify){
+                if (direct) {
+                    if (!attenuation.session && GetTickCount64()>=verify) {
+                        output.owns(pid,&attenuation);
+                        verify=GetTickCount64()+60;
+                    }
+                    onCable=attenuation.ready();
+                    if (onCable) {
+                        // Never amplify packets left from a route or level change.
+                        for (auto& value : samples) {
+                            if(!std::isfinite(value) || std::abs(value)>SessionLevels::scale*1.1f)
+                                throw E_UNEXPECTED;
+                            value/=SessionLevels::scale;
+                        }
+                    } else if (output.started) output.pause();
+                } else if(redirect && GetTickCount64()>=verify){
                     onCable=output.owns(pid);
                     verify=GetTickCount64()+(onCable?350:40);
                     if(!onCable && output.started)output.pause();

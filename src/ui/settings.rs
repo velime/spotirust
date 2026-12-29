@@ -440,6 +440,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or(false);
     let mut changed = false;
     let mut any_visible = false;
+    if needle.is_empty() || "расширения plugins extensions shy media anticensor антицензура lyrics plus listening stats memory sentry marketplace эквалайзер wasapi".contains(&needle) {
+        any_visible = true;
+        ui.horizontal_wrapped(|ui| {
+            if theme::pill_button(ui, &palette, "Расширения", false).clicked() {
+                app.actions.push(Action::Open(crate::model::Page::Extensions));
+            }
+            if theme::pill_button(ui, &palette, "Listening Stats", false).clicked() {
+                app.actions.push(Action::Open(crate::model::Page::Stats));
+            }
+        });
+    }
     let soloist = gettext(locale, "Spotify Soloist");
     let soloist_rows = super::soloist::rows(app);
     let soloist_keywords = row_matches(

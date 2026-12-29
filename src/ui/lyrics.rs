@@ -224,6 +224,9 @@ fn word_until(
     if reduced {
         return at;
     }
+    if let Some(end) = line.words[index].end_ms {
+        return end;
+    }
     match line.words.get(index + 1) {
         Some(next) => next.at_ms,
         None => until_ms.map_or(at, |until| until.min(at.saturating_add(LAST_WORD_MS))),
@@ -277,7 +280,12 @@ fn repaint_while_filling(
     sung_in_view: bool,
     sung_at: u32,
 ) {
-    if !now.playing || !lyrics.synced || app.visualiser_fps().is_none() {
+    if !now.playing
+        || !lyrics.synced
+        || !app.settings.lyrics_plus.karaoke
+        || app.settings.lyrics_plain
+        || app.visualiser_fps().is_none()
+    {
         return;
     }
     let next = lyrics.lines.get(active.map_or(0, |index| index + 1));
@@ -366,7 +374,14 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let chosen = if (app.settings.lyrics_width - 435.0).abs() < 0.5 {
         (ui.ctx().content_rect().width() * (435.0 / 1920.0))
             .round()
-            .clamp(theme::SIDE_PANEL_MIN_WIDTH, 435.0)
+            .clamp(
+                theme::SIDE_PANEL_MIN_WIDTH,
+                if matches!(app.page(), Page::Mix(_)) {
+                    343.
+                } else {
+                    435.
+                },
+            )
     } else {
         app.settings.lyrics_width
     };
@@ -573,7 +588,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                         }
                         ui.add_space(40.);
                     }
-                    if matches!(app.page(), Page::Lyrics) {
+                    if matches!(app.page(), Page::Lyrics | Page::Mix(_)) {
                         plus::preview(app, ui);
                     } else {
                         Frame::new()
@@ -867,18 +882,22 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     Sense::hover()
                 };
                 let next_at = lyrics.lines.get(index + 1).and_then(|line| line.at_ms);
-                let sung = sung_galley(
-                    ui.painter(),
-                    line,
-                    next_at,
-                    sung_at,
-                    font.clone(),
-                    ui.available_width(),
-                    Filling {
-                        quiet,
-                        bright: color,
-                    },
-                );
+                let sung = if synced && app.settings.lyrics_plus.karaoke && active == Some(index) {
+                    sung_galley(
+                        ui.painter(),
+                        line,
+                        next_at,
+                        sung_at,
+                        font.clone(),
+                        ui.available_width(),
+                        Filling {
+                            quiet,
+                            bright: color,
+                        },
+                    )
+                } else {
+                    None
+                };
                 let response = if let Some(galley) = sung {
                     ui.add(egui::Label::new(galley).sense(sense))
                 } else if crate::bidi::is_rtl(text) {
@@ -1843,18 +1862,23 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 // is still on a line, so it must not reach the backdrop.
                 let sense = Sense::click();
                 let next_at = lyrics.lines.get(index + 1).and_then(|line| line.at_ms);
-                let galley = sung_galley(
-                    ui.painter(),
-                    line,
-                    next_at,
-                    sung_at,
-                    font.clone(),
-                    wrap,
-                    Filling {
-                        quiet,
-                        bright: color,
-                    },
-                )
+                let galley = if synced && app.settings.lyrics_plus.karaoke && active == Some(index)
+                {
+                    sung_galley(
+                        ui.painter(),
+                        line,
+                        next_at,
+                        sung_at,
+                        font.clone(),
+                        wrap,
+                        Filling {
+                            quiet,
+                            bright: color,
+                        },
+                    )
+                } else {
+                    None
+                }
                 .unwrap_or_else(|| {
                     crate::bidi::layout(ui.painter(), text, font, color, wrap, usize::MAX, None)
                 });
@@ -2183,6 +2207,41 @@ mod tests {
     }
 
     #[test]
+    fn word_highlight_tracks_seek_and_stops_in_a_pause() {
+        let line = crate::lyrics::Line {
+            at_ms: Some(1000),
+            text: "A B".into(),
+            words: vec![
+                crate::lyrics::Word {
+                    start: 0,
+                    at_ms: 1000,
+                    end_ms: Some(1200),
+                },
+                crate::lyrics::Word {
+                    start: 2,
+                    at_ms: 2000,
+                    end_ms: Some(2500),
+                },
+            ],
+        };
+        let progress = |at| {
+            (0..2)
+                .map(|i| {
+                    super::word_fill(
+                        line.words[i].at_ms,
+                        super::word_until(&line, i, None, false),
+                        at,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(progress(2250), [1., 0.5]);
+        assert_eq!(progress(1100), [0.5, 0.]);
+        assert_eq!(progress(1700), [1., 0.]);
+        assert_eq!(progress(2600), [1., 1.]);
+    }
+
+    #[test]
     fn a_word_fills_between_its_own_stamp_and_the_next() {
         assert_eq!(super::word_fill(1_000, 2_000, 500), 0.0);
         assert_eq!(super::word_fill(1_000, 2_000, 1_000), 0.0);
@@ -2423,6 +2482,35 @@ fn details(app: &mut App, ui: &mut egui::Ui) {
         .fill(p.surface_hover)
         .corner_radius(8.)
         .inner_margin(16);
+    let credits = |app: &mut App, ui: &mut egui::Ui| {
+        if let Some(item) = app.now_playing_item() {
+            ui.add_space(16.);
+            frame.show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    theme::text(ui, "Сведения", theme::bold(16.), p.text);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme::link(ui, "Показать все", theme::bold(13.), p.text).clicked()
+                        {
+                            app.actions
+                                .push(Action::ShowDialog(crate::model::Dialog::Credits(Box::new(
+                                    item,
+                                ))));
+                        }
+                    });
+                });
+                for a in &now.artists {
+                    ui.add_space(12.);
+                    theme::text(ui, &a.name, theme::medium(15.), p.text);
+                    theme::subtle(ui, &p, "Исполнитель");
+                }
+            });
+        }
+    };
+    let mix = matches!(app.page(), Page::Mix(_));
+    if mix {
+        credits(app, ui);
+    }
     if let Some(id) = now.artists.first().and_then(|a| a.id.as_deref()) {
         let artist = app
             .artist_pages
@@ -2492,25 +2580,8 @@ fn details(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
-    if let Some(item) = app.now_playing_item() {
-        ui.add_space(16.);
-        frame.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                theme::text(ui, "Сведения", theme::bold(16.), p.text);
-                if theme::link(ui, "Показать все", theme::bold(13.), p.text).clicked() {
-                    app.actions
-                        .push(Action::ShowDialog(crate::model::Dialog::Credits(Box::new(
-                            item,
-                        ))));
-                }
-            });
-            for a in &now.artists {
-                ui.add_space(12.);
-                theme::text(ui, &a.name, theme::medium(15.), p.text);
-                theme::subtle(ui, &p, "Исполнитель");
-            }
-        });
+    if !mix {
+        credits(app, ui);
     }
     ui.add_space(16.);
     frame.show(ui, |ui| {

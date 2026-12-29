@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::api::models::Track;
+use crate::model::{Dialog, SortColumn, TableItem, TableSort};
+use crate::ui::collection;
 use egui::{Frame, Id, Margin, ScrollArea, Ui, scroll_area::ScrollBarVisibility};
 
 const PAD: f32 = 12.0;
@@ -21,7 +23,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         .map(|p| p.id.clone())
         .collect::<std::collections::HashSet<_>>();
     for playlist in saved {
-        if ids.contains(&playlist.id) {
+        if ids.contains(&playlist.id) || !playlist.owned_by_spotify() {
             continue;
         }
         let name = playlist.name.to_lowercase();
@@ -208,88 +210,6 @@ fn shelf(
                 carousel(app, ui, id, playlists, personal, mixes);
             }
         });
-    if !mixes.is_empty() {
-        let selected = ui
-            .ctx()
-            .data(|d| d.get_temp::<String>(Id::unique("selected-home-mix")));
-        if let Some(mix) = mixes
-            .iter()
-            .find(|mix| selected.as_ref() == Some(&mix.seed().uri))
-        {
-            ui.add_space(8.);
-            ui.horizontal(|ui| {
-                theme::section_title(ui, &app.palette, &mix.title);
-                if theme::icon_button(
-                    ui,
-                    Icon::X,
-                    18.,
-                    app.palette.secondary,
-                    app.palette.text,
-                    &gettext(app.locale, "Close"),
-                )
-                .clicked()
-                {
-                    ui.ctx()
-                        .data_mut(|d| d.remove::<String>(Id::unique("selected-home-mix")));
-                }
-            });
-            ui.horizontal(|ui| {
-                if theme::pill_button(ui, &app.palette, &gettext(app.locale, "Play"), false)
-                    .clicked()
-                {
-                    mix.play(app);
-                }
-                if theme::pill_button(
-                    ui,
-                    &app.palette,
-                    &gettext(app.locale, "Go to song radio"),
-                    false,
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::OpenSongRadio {
-                        uri: mix.seed().uri.clone(),
-                        track: Box::new(mix.seed().clone()),
-                    });
-                }
-            });
-            ui.add_space(8.);
-            let context = RowContext::Uris(
-                mix.tracks
-                    .iter()
-                    .map(|t| t.uri.clone())
-                    .collect::<Vec<_>>()
-                    .into(),
-            );
-            for (index, t) in mix.tracks.iter().enumerate() {
-                let item = PlayableItem::Track(t.clone());
-                widgets::track_row(
-                    ui,
-                    app,
-                    TrackRow {
-                        index,
-                        item: &item,
-                        context: &context,
-                        number: Some(index + 1),
-                        show_cover: !app.settings.tracklist_compact,
-                        show_album: true,
-                        added_at: None,
-                        added_by: None,
-                        added_by_id: None,
-                        show_added_by: false,
-                        show_plays: false,
-                        compact: false,
-                        thin: app.settings.tracklist_compact,
-                        shift: 0.,
-                        picked: false,
-                        picked_songs: &[],
-                        picked_positions: &[],
-                        position: None,
-                    },
-                );
-            }
-        }
-    }
     ui.add_space(24.0);
 }
 
@@ -521,6 +441,7 @@ fn card(app: &mut App, ui: &mut Ui, shelf: &str, playlist: &Playlist) {
 
 /// A local selection stays separate from a real playlist. Playback and the
 /// list opened by a card share the same ordered set of tracks.
+#[derive(Clone)]
 struct LocalMix {
     title: String,
     caption: String,
@@ -667,7 +588,6 @@ fn build_mixes<'a>(pool: impl Iterator<Item = &'a Track>, ru: bool) -> Vec<Local
 }
 
 fn mix_card(app: &mut App, ui: &mut Ui, mix: &LocalMix, n: usize) {
-    use egui::Color32;
     let p = app.palette;
     let (rect, response) = ui.allocate_exact_size(vec2(CARD, HEIGHT), Sense::click());
     response
@@ -692,29 +612,7 @@ fn mix_card(app: &mut App, ui: &mut Ui, mix: &LocalMix, n: usize) {
         Icon::Music,
         Some(app.backend.art()),
     );
-    let stripe = Rect::from_min_size(cover.left_bottom() + vec2(4., -30.), vec2(ART - 8., 22.));
-    let [r, g, b] = [
-        [0, 238, 235],
-        [242, 251, 43],
-        [255, 83, 60],
-        [248, 150, 209],
-        [204, 255, 90],
-    ][n % 5];
-    ui.painter()
-        .rect_filled(stripe, 0., Color32::from_rgb(r, g, b));
-    let title = widgets::ellipsized(
-        ui,
-        &mix.title,
-        theme::bold(15.),
-        Color32::BLACK,
-        stripe.width() - 6.,
-        1,
-    );
-    ui.painter().galley(
-        pos2(stripe.left() + 3., stripe.center().y - title.size().y * 0.5),
-        title,
-        Color32::BLACK,
-    );
+    stripe(ui, cover, &mix.title, n);
     let caption = widgets::ellipsized(ui, &mix.caption, theme::medium(14.), p.text, ART, 2);
     ui.painter()
         .galley(cover.left_bottom() + vec2(0., 12.), caption, p.text);
@@ -734,14 +632,7 @@ fn mix_card(app: &mut App, ui: &mut Ui, mix: &LocalMix, n: usize) {
     if play {
         mix.play(app);
     } else if response.clicked() {
-        let id = Id::unique("selected-home-mix");
-        ui.ctx().data_mut(|d| {
-            if d.get_temp::<String>(id).as_ref() == Some(&mix.seed().uri) {
-                d.remove::<String>(id);
-            } else {
-                d.insert_temp(id, mix.seed().uri.clone());
-            }
-        });
+        open_mix(app, ui, mix, n);
     }
     response.on_hover_text(if app.locale == crate::i18n::Locale::Russian {
         "Подборка Spotirust по твоей истории и медиатеке"
@@ -801,4 +692,347 @@ mod tests {
         pool[3].is_local = true;
         assert!(build_mixes(pool.iter(), false).is_empty());
     }
+}
+
+pub(in crate::ui) fn stripe(ui: &Ui, cover: Rect, title: &str, n: usize) {
+    use egui::Color32;
+    let scale = cover.width() / ART;
+    let stripe = Rect::from_min_size(
+        cover.left_bottom() + vec2(4., -30. * scale),
+        vec2(cover.width() - 8., 22. * scale),
+    );
+    let [r, g, b] = [
+        [0, 238, 235],
+        [242, 251, 43],
+        [255, 83, 60],
+        [248, 150, 209],
+        [204, 255, 90],
+    ][n % 5];
+    ui.painter()
+        .rect_filled(stripe, 0., Color32::from_rgb(r, g, b));
+    let title = widgets::ellipsized(
+        ui,
+        title,
+        theme::bold(15. * scale),
+        Color32::BLACK,
+        stripe.width() - 6.,
+        1,
+    );
+    ui.painter().galley(
+        pos2(stripe.left() + 3., stripe.center().y - title.size().y * 0.5),
+        title,
+        Color32::BLACK,
+    );
+}
+
+fn mix_id(app: &App, seed: &str) -> Id {
+    Id::unique(("mix-page", app.user_id(), seed))
+}
+
+fn open_mix(app: &mut App, ui: &Ui, mix: &LocalMix, n: usize) {
+    let seed = mix.seed().uri.clone();
+    ui.data_mut(|d| d.insert_temp(mix_id(app, &seed), (n, Arc::new(mix.clone()))));
+    if ui.ctx().content_rect().width() >= 1280.
+        && !app.show_lyrics_panel
+        && !app.show_queue_panel
+        && !app.show_friends_panel
+    {
+        app.actions.push(Action::ToggleLyricsPanel);
+    }
+    app.actions.push(Action::Open(Page::Mix(seed)));
+}
+
+pub(crate) fn page(app: &mut App, ui: &mut Ui, seed: &str) {
+    // Retain the order seen on Home even as playing a song changes the history.
+    let key = mix_id(app, seed);
+    let held = ui.data(|d| d.get_temp::<(usize, Arc<LocalMix>)>(key));
+    let Some((number, mix)) = held.or_else(|| {
+        let mixes = local_mixes(app, ui);
+        let (index, mix) = mixes
+            .iter()
+            .enumerate()
+            .find(|(_, m)| m.seed().uri == seed || seed == "first")?;
+        let result = (index, Arc::new(mix.clone()));
+        ui.data_mut(|d| d.insert_temp(key, result.clone()));
+        Some(result)
+    }) else {
+        theme::section_title(ui, &app.palette, "Микс недоступен");
+        if theme::pill_button(ui, &app.palette, "К подборкам", true).clicked() {
+            app.actions.push(Action::Open(Page::Home));
+        }
+        return;
+    };
+    let p = app.palette;
+    let page = Page::Mix(seed.to_owned());
+    let revision = Id::unique(mix.tracks.iter().map(|t| &t.uri).collect::<Vec<_>>()).value();
+    let items = collection::cached_table_items(
+        app,
+        page.clone(),
+        0,
+        revision,
+        app.user_names_revision,
+        || {
+            mix.tracks
+                .iter()
+                .cloned()
+                .map(|t| (PlayableItem::Track(t), None, None))
+                .collect::<Vec<TableItem>>()
+        },
+    );
+    let count = collection::songs_and_duration(
+        app.locale,
+        items.len() as u32,
+        collection::total_duration(&items),
+    );
+    let by = app
+        .user
+        .as_ref()
+        .map(|u| format!("Только для тебя, {}", u.name()))
+        .unwrap_or_else(|| "Только для тебя".to_string());
+    let art = mix.seed().image(app.art_px(232.));
+    let avatar = app
+        .user
+        .as_ref()
+        .and_then(|u| pick_image(&u.images, 48))
+        .map(|url| collection::Avatar::Url(url.to_owned()));
+    collection::hero_content(
+        app,
+        ui,
+        collection::Hero {
+            images: collection::HeroImages {
+                image: art,
+                enlarged: art,
+                ..Default::default()
+            },
+            album_uri: None,
+            liked: false,
+            kind: gettext(app.locale, "Playlist"),
+            title: &mix.title,
+            description: Some(format!("{} и не только", mix.caption)),
+            byline: vec![(by, None), (count, None)],
+            byline_tooltip: None,
+            avatar,
+            round: false,
+        },
+        Some(number),
+    );
+    let filter_key = key.with("filter");
+    let mut filter = ui
+        .data(|d| d.get_temp::<String>(filter_key))
+        .unwrap_or_default();
+    let sort = app.table_sorts.get(&page).copied();
+    let view = collection::prepare_table_view(
+        ui,
+        app,
+        &page,
+        &items,
+        collection::ViewOptions {
+            needle: &filter.trim().to_lowercase(),
+            sort,
+            plays_shown_rows: true,
+        },
+        revision,
+    );
+    let uris = view.view_uris.clone().unwrap_or_default();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.;
+        if ui
+            .add_enabled_ui(!uris.is_empty(), |ui| {
+                theme::circle_button(
+                    ui,
+                    Icon::PlayFilled,
+                    56.,
+                    p.accent,
+                    p.accent_hover,
+                    p.on_accent,
+                    "Воспроизвести микс",
+                )
+            })
+            .inner
+            .clicked()
+        {
+            app.actions.push(Action::PlayUris {
+                uris: uris.to_vec(),
+                index: 0,
+            });
+        }
+        let wide = ui.available_width() > 560.;
+        if wide {
+            let (r, b) = ui.allocate_exact_size(vec2(38., 48.), Sense::click());
+            ui.painter().rect_stroke(
+                r,
+                6.,
+                egui::Stroke::new(1.5, p.secondary),
+                egui::StrokeKind::Inside,
+            );
+            widgets::paint_cover(
+                ui,
+                &p,
+                art,
+                r.shrink(3.),
+                4.,
+                Icon::Music,
+                Some(app.backend.art()),
+            );
+            if b.on_hover_text("Увеличить обложку").clicked()
+                && let Some(url) = art
+            {
+                app.actions.push(Action::ShowDialog(Dialog::CoverArt {
+                    url: url.to_string(),
+                    shown: Some(url.to_string()),
+                    title: mix.title.clone(),
+                }));
+            }
+        }
+        let shuffle = app.playing_context_shuffle();
+        if theme::icon_button(
+            ui,
+            Icon::Shuffle,
+            28.,
+            if shuffle { p.accent } else { p.text },
+            p.text_hover(),
+            "Перемешать",
+        )
+        .clicked()
+        {
+            app.actions.push(Action::SetShuffle(!shuffle));
+        }
+        if wide
+            && theme::icon_button(ui, Icon::Sliders, 26., p.text, p.text_hover(), "Эквалайзер")
+                .clicked()
+        {
+            app.actions.push(Action::ToggleEqualizerPopup);
+        }
+        if theme::icon_button(
+            ui,
+            Icon::CirclePlus,
+            28.,
+            p.text,
+            p.text_hover(),
+            "Сохранить как плейлист",
+        )
+        .clicked()
+        {
+            app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
+                name: mix.title.clone(),
+                public: false,
+                add_uris: mix.tracks.iter().map(|t| t.uri.clone()).collect(),
+            }));
+        }
+        let more = theme::icon_button(ui, Icon::Ellipsis, 26., p.text, p.text_hover(), "Ещё");
+        fastframe_ui::Menu::new().show(&more, |ui| {
+            if widgets::menu_item(ui, &p, Some(Icon::ListEnd), "Добавить в очередь")
+            {
+                app.actions.push(Action::QueueMany {
+                    songs: view
+                        .visible
+                        .iter()
+                        .map(|&i| (mix.tracks[i].uri.clone(), mix.tracks[i].name.clone()))
+                        .collect(),
+                });
+            }
+            if widgets::menu_item(ui, &p, Some(Icon::Radio), "К радио по треку") {
+                app.actions.push(Action::OpenSongRadio {
+                    uri: mix.seed().uri.clone(),
+                    track: Box::new(mix.seed().clone()),
+                });
+            }
+        });
+        if ui.available_width() < 240. {
+            ui.end_row();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let options = [
+                ("Свой порядок", SortColumn::Index),
+                ("Название", SortColumn::Title),
+                ("Исполнитель", SortColumn::Artist),
+                ("Альбом", SortColumn::Album),
+                ("Длительность", SortColumn::Duration),
+            ];
+            let selected = sort.map_or(SortColumn::Index, |s| s.column);
+            let name = options
+                .iter()
+                .find(|(_, c)| *c == selected)
+                .map(|(s, _)| *s)
+                .unwrap_or("Свой порядок");
+            let menu = theme::soft_button(ui, &p, Some(Icon::LayoutList), name, false);
+            fastframe_ui::Menu::new().show(&menu, |ui| {
+                for (title, column) in options {
+                    if widgets::menu_item(
+                        ui,
+                        &p,
+                        (selected == column).then_some(Icon::Check),
+                        title,
+                    ) {
+                        if column == SortColumn::Index {
+                            app.table_sorts.remove(&page);
+                        } else {
+                            let ascending = sort
+                                .filter(|s| s.column == column)
+                                .is_none_or(|s| !s.ascending);
+                            app.table_sorts
+                                .insert(page.clone(), TableSort { column, ascending });
+                        }
+                    }
+                }
+            });
+            let id = key.with("search");
+            let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+            if theme::icon_button(
+                ui,
+                if open { Icon::X } else { Icon::Search },
+                18.,
+                p.secondary,
+                p.text,
+                "Поиск в миксе",
+            )
+            .clicked()
+            {
+                open = !open;
+                ui.data_mut(|d| d.insert_temp(id, open));
+                if !open {
+                    filter.clear();
+                } else {
+                    ui.memory_mut(|m| m.request_focus(filter_key));
+                }
+            }
+            if open {
+                let width = ui.available_width().clamp(90., 220.);
+                widgets::search_field(
+                    ui,
+                    &p,
+                    app.locale,
+                    filter_key,
+                    &mut filter,
+                    "Поиск в миксе",
+                    width,
+                );
+            }
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(filter_key, filter.clone()));
+    ui.add_space(24.);
+    collection::table(
+        app,
+        ui,
+        collection::Table {
+            items: &items,
+            row_offset: 0,
+            pagination: None,
+            context: RowContext::Uris(uris),
+            editable_playlist_name: None,
+            show_album: true,
+            show_cover: !app.settings.tracklist_compact,
+            show_added: false,
+            show_added_by: false,
+            show_plays: false,
+            page,
+            loading: false,
+            error: None,
+            can_load_more: false,
+            filter: &filter,
+            items_revision: revision,
+            plays_shown_rows: true,
+        },
+    );
 }

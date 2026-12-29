@@ -535,7 +535,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         0.0
     };
     let room = ui.available_width() - super::topbar::least_width(ui.ctx()) - beside;
-    let normal = library_width(app.settings.sidebar_width, ui.available_width());
+    let normal =
+        if matches!(app.page(), Page::Mix(_)) && (app.settings.sidebar_width - 435.).abs() < 0.5 {
+            library_width(app.settings.sidebar_width, ui.available_width()).min(328.)
+        } else {
+            library_width(app.settings.sidebar_width, ui.available_width())
+        };
     let expanded_id = ui.scope_id().with("expanded-library");
     let mut expanded = ui
         .data(|d| d.get_temp::<bool>(expanded_id))

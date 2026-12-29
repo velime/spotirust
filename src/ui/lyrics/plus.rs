@@ -127,7 +127,9 @@ fn override_menu(app: &mut App, ui: &mut Ui) {
 #[serde(default)]
 pub struct PlusSettings {
     cover: bool,
-    karaoke: bool,
+    #[serde(rename = "word_sync")]
+    pub(crate) karaoke: bool,
+    pub(crate) source: crate::lyrics::KaraokeSource,
     align: u8,
     fade: bool,
     hover: bool,
@@ -145,7 +147,8 @@ impl Default for PlusSettings {
     fn default() -> Self {
         Self {
             cover: true,
-            karaoke: false,
+            karaoke: true,
+            source: crate::lyrics::KaraokeSource::Auto,
             align: 0,
             fade: true,
             hover: true,
@@ -168,10 +171,28 @@ fn color([r, g, b]: [u8; 3]) -> Color32 {
 pub(crate) fn plus_options(app: &mut App, ui: &mut Ui) {
     override_menu(app, ui);
     super::super::extensions::lyrics_options(app, ui);
+    let local_text = app.now_playing().and_then(|now| local(ui, &now.uri));
     let s = &mut app.settings.lyrics_plus;
     let old = *s;
     ui.checkbox(&mut s.cover, "Показывать обложку");
-    ui.checkbox(&mut s.karaoke, "Караоке, если есть время отдельных слов");
+    ui.checkbox(&mut s.karaoke, "Караоке по словам");
+    let mut refresh = false;
+    if s.karaoke {
+        use crate::lyrics::KaraokeSource::*;
+        ui.label("Где искать разметку слов");
+        ui.horizontal_wrapped(|ui| {
+            for (provider, label) in [(Auto, "Авто"), (LrcRed, "lrc.red"), (Netease, "NetEase")]
+            {
+                ui.selectable_value(&mut s.source, provider, label);
+            }
+        });
+        if local_text.is_none()
+            && !app.word_searching
+            && theme::pill_button(ui, &app.palette, "Искать заново", false).clicked()
+        {
+            refresh = true;
+        }
+    }
     ui.label("Выравнивание");
     ui.horizontal_wrapped(|ui| {
         for (i, label) in ["Слева", "По центру", "Справа"].into_iter().enumerate()
@@ -204,6 +225,12 @@ pub(crate) fn plus_options(app: &mut App, ui: &mut Ui) {
     {
         *s = PlusSettings::default();
     }
+    if s.karaoke && (refresh || old.source != s.source || !old.karaoke) {
+        app.settings.lyrics_plain = false;
+        if local_text.is_none() {
+            app.actions.push(Action::RefreshKaraoke);
+        }
+    }
     if old != *s {
         app.lyrics_line_shown = None;
         app.actions.push(Action::SettingsChanged);
@@ -235,11 +262,22 @@ fn toolbar(app: &mut App, ui: &mut Ui, area: Rect, find: &mut Find, now: &NowPla
     let words = custom
         .as_deref()
         .or_else(|| app.lyrics.get().and_then(Option::as_ref))
-        .is_some_and(|l| l.lines.iter().any(|r| !r.words.is_empty()));
+        .is_some_and(Lyrics::has_words);
     let plain = app.settings.lyrics_plain;
+    let hint = if app.word_searching {
+        "Ищу разметку по словам…"
+    } else if words {
+        "Караоке по словам"
+    } else if custom.is_some() {
+        "В своём тексте нет времени слов"
+    } else if app.word_unavailable {
+        "Источник недоступен · повторить поиск"
+    } else {
+        "Найти караоке по словам"
+    };
     for (i, (icon, description, active)) in [
         (Icon::PictureInPicture, "Обложка", !pref.cover),
-        (Icon::AudioLines, "Караоке", words && pref.karaoke && !plain),
+        (Icon::AudioLines, hint, words && pref.karaoke && !plain),
         (
             Icon::ListMusic,
             "Синхронизация",
@@ -309,6 +347,9 @@ fn toolbar(app: &mut App, ui: &mut Ui, area: Rect, find: &mut Find, now: &NowPla
                 1..=3 => {
                     app.settings.lyrics_plain = i == 3;
                     app.settings.lyrics_plus.karaoke = i == 1;
+                    if i == 1 && !words && !app.word_searching && custom.is_none() {
+                        app.actions.push(Action::RefreshKaraoke);
+                    }
                 }
                 4 => {
                     find.visible = !find.visible;
@@ -502,6 +543,40 @@ pub(super) fn page(app: &mut App, ui: &mut Ui) {
     let mut find = ui.data(|d| d.get_temp::<Find>(key)).unwrap_or_default();
     let tools = Rect::from_min_size(page.min, vec2(width, 70.));
     toolbar(app, ui, tools, &mut find, &now);
+    if !find.visible && app.settings.lyrics_plus.karaoke && !app.settings.lyrics_plain {
+        let custom = local(ui, &now.uri);
+        let got = custom
+            .as_deref()
+            .or_else(|| app.lyrics.get().and_then(Option::as_ref));
+        let mode = if custom.is_none() && app.word_searching {
+            "Ищу разметку по словам…"
+        } else if got.is_some_and(Lyrics::has_words) {
+            "Караоке по словам"
+        } else if custom.is_none() && app.word_unavailable {
+            "Источник разметки недоступен"
+        } else if got.is_some_and(|l| l.synced) {
+            "Синхронизация по строкам"
+        } else if got.is_some_and(|l| !l.instrumental) {
+            "Без синхронизации"
+        } else {
+            ""
+        };
+        if !mode.is_empty() {
+            let from = got.and_then(|l| l.source).map(|s| s.name()).unwrap_or("");
+            let label = if from.is_empty() {
+                mode.to_owned()
+            } else {
+                format!("{from} · {mode}")
+            };
+            ui.painter().text(
+                pos2(page.center().x, page.top() + 71.),
+                egui::Align2::CENTER_CENTER,
+                label,
+                theme::medium(12.),
+                Color32::from_gray(166),
+            );
+        }
+    }
     let view = Rect::from_min_max(
         page.min + vec2(0., if find.visible { 118. } else { 78. }),
         page.max + vec2(0., 42.),
@@ -705,7 +780,7 @@ fn rows(app: &mut App, ui: &mut Ui, now: &NowPlaying, lyrics: &Lyrics, find: &mu
             }
             if synced {
                 ui.add_space((viewport.height() - anchor).max(0.));
-            } else if follow {
+            } else if follow && !prefs.karaoke {
                 show_unsynced_position(
                     ui,
                     viewport.height(),

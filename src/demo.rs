@@ -1273,6 +1273,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
     }
     for surface in show.unwrap_or("").split(',').map(str::trim) {
         match surface {
+            "local-mixes" => {
+                app.home.made_for_you = Loadable::Loaded(Vec::new());
+                app.home.top_mixes = Loadable::Loaded(Vec::new());
+                app.settings.show_spotlight = false;
+            }
             "recommendations-denied-before"
             | "recommendations-denied"
             | "recommendations-network"
@@ -7118,6 +7123,59 @@ mod tests {
             let text = view_frame(&ctx, &mut app, vec![], view);
             assert!(says(&text, words), "{tab:?}: {text:?}");
         }
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn a_home_mix_opens_a_page_and_keeps_its_first_song() {
+        let (ctx, mut app) = accessible_app("local-mix-page");
+        apply_flags(&mut app, Some("home"), Some("local-mixes"));
+        app.library.playlists = Loadable::Loaded(Vec::new());
+        app.locale = crate::i18n::Locale::Russian;
+        let home = crate::ui::home::show;
+        view_frame(&ctx, &mut app, vec![], home);
+        let text = view_frame(&ctx, &mut app, vec![], home);
+        let stripe = text
+            .iter()
+            .find(|(t, _)| t.starts_with("Микс ·"))
+            .expect("mix card")
+            .1;
+        app.actions.clear();
+        let at = egui::pos2(stripe.left() + 10.0, stripe.top() - 35.0);
+        view_frame(
+            &ctx,
+            &mut app,
+            pointer_click(at, egui::PointerButton::Primary),
+            home,
+        );
+        let Some(Action::Open(Page::Mix(seed))) = app.actions.last() else {
+            panic!("the card should open a mix page: {:?}", app.actions);
+        };
+        let seed = seed.clone();
+        let page = Page::Mix(seed.clone());
+        assert_eq!(Page::decode(&page.encode()), Some(page.clone()));
+        app.open(page);
+        fn mix(app: &mut App, ui: &mut egui::Ui) {
+            let Page::Mix(seed) = app.page().clone() else {
+                panic!()
+            };
+            crate::ui::home::mixes::page(app, ui, &seed);
+        }
+        view_frame(&ctx, &mut app, vec![], mix);
+        let text = view_frame(&ctx, &mut app, vec![], mix);
+        assert!(text.iter().any(|(t, _)| t.starts_with("Только для тебя")));
+        assert!(app.can_go_back());
+        let title = text
+            .iter()
+            .find(|(t, _)| t.starts_with("Микс ·"))
+            .unwrap()
+            .1;
+        assert!(title.width() > 30.);
+        assert_eq!(
+            app.table_rows[&Page::Mix(seed.clone())].items[0].0.uri(),
+            seed.as_str()
+        );
         app.backend.shutdown();
     }
 

@@ -1127,6 +1127,10 @@ pub enum Command {
 }
 
 pub struct LyricsRequest {
+    pub generation: u64,
+    pub karaoke: Option<crate::lyrics::KaraokeSource>,
+    pub isrc: Option<String>,
+    pub refresh: bool,
     /// The track the answer is for, so a stale one is ignored.
     pub uri: String,
     pub query: crate::lyrics::Query,
@@ -1263,6 +1267,9 @@ pub enum Event {
     },
     /// Track lyrics, or `None` when unavailable.
     Lyrics {
+        generation: u64,
+        searching: bool,
+        unavailable: bool,
         uri: String,
         result: Result<Option<crate::lyrics::Lyrics>, String>,
     },
@@ -5642,24 +5649,76 @@ impl Worker {
                 None => spotify_lyrics(engine, &request.uri, &cache_dir).await,
             };
             let uncensored = request.uncensored;
-            let settled = |found: &crate::lyrics::Lyrics| crate::lyrics::settles(found, uncensored);
-            let result = match own.or_else(|| spotify.clone().filter(settled)) {
-                Some(found) => Ok(Some(found)),
-                None => match http {
-                    Ok(http) => {
-                        let query = &request.query;
-                        crate::lyrics::fetch(&http, &cache_dir, query, spotify, uncensored)
-                            .await
-                            .map_err(|error| format!("{error:#}"))
-                    }
-                    Err(error) => spotify.map(Some).ok_or(error),
-                },
+            let publish = |result, searching, unavailable| {
+                let _ = events.send(Event::Lyrics {
+                    uri: request.uri.clone(),
+                    generation: request.generation,
+                    searching,
+                    unavailable,
+                    result,
+                });
+                waker.wake();
             };
-            let _ = events.send(Event::Lyrics {
-                uri: request.uri,
-                result,
+            let query = &request.query;
+            let source = request.karaoke.filter(|_| {
+                own.is_none()
+                    && !spotify
+                        .as_ref()
+                        .is_some_and(|l| l.instrumental || l.has_words())
             });
-            waker.wake();
+            let regular = async {
+                let settled =
+                    |found: &crate::lyrics::Lyrics| crate::lyrics::settles(found, uncensored);
+                match own.or_else(|| spotify.clone().filter(settled)) {
+                    Some(found) => Ok(Some(found)),
+                    None => match &http {
+                        Ok(client) => {
+                            crate::lyrics::fetch(client, &cache_dir, query, spotify, uncensored)
+                                .await
+                                .map_err(|error| format!("{error:#}"))
+                        }
+                        Err(error) => spotify.map(Some).ok_or_else(|| error.clone()),
+                    },
+                }
+            };
+            let (Some(source), Ok(client)) = (source, &http) else {
+                publish(regular.await, false, false);
+                return;
+            };
+            let words = crate::lyrics::find_words(
+                client,
+                &cache_dir,
+                query,
+                request.isrc.as_deref(),
+                source,
+                uncensored,
+                request.refresh,
+            );
+            tokio::pin!(regular, words);
+            // Keep the first readable result visible while the word lookup runs.
+            let (fallback, upgrade) = tokio::select! {
+                first = &mut regular => {
+                    if let Ok(Some(ref found)) = first {
+                        if found.has_words() || found.instrumental {
+                            publish(first, false, false);
+                            return;
+                        }
+                        publish(first.clone(), true, false);
+                    }
+                    (first, words.await)
+                }
+                best = &mut words => {
+                    if let Ok(Some(lyrics)) = best {
+                        publish(Ok(Some(lyrics)), false, false);
+                        return;
+                    }
+                    (regular.await, best)
+                }
+            };
+            match upgrade {
+                Ok(Some(lyrics)) => publish(Ok(Some(lyrics)), false, false),
+                other => publish(fallback, false, other.is_err()),
+            }
         });
     }
 

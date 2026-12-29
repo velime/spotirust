@@ -98,13 +98,17 @@ pub(super) fn hero_images<'a>(
 }
 
 pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
+    hero_content(app, ui, hero, None);
+}
+
+pub(super) fn hero_content(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>, mix: Option<usize>) {
     let palette = app.palette;
     let art = app.backend.art().clone();
     let softened = hero
         .images
         .thumbnail
         .and_then(|uri| app.softened_covers.texture(ui.ctx(), &art, uri));
-    let large = (hero.liked || hero.album_uri.is_some())
+    let large = (hero.liked || hero.album_uri.is_some() || mix.is_some())
         && ui.available_width() > 720.
         && ui.ctx().content_rect().height() >= 820.;
     ui.add_space(if large { 38. } else { 12. });
@@ -166,6 +170,9 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                 Some(app.backend.art()),
             );
         }
+        if let Some(number) = mix {
+            super::home::mixes::stripe(ui, rect, hero.title, number);
+        }
         ui.vertical(|ui| {
             let width = ui.available_width();
             ui.set_width(width);
@@ -179,6 +186,9 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
             let mut height = kind + 6.0 + title.size().y + 6.0 + line;
             if description.is_some() {
                 height += line + 6.0;
+            }
+            if mix.is_some() {
+                height += line + 6.;
             }
             ui.add_space((cover_size - height).max(0.0));
             theme::text(ui, hero.kind.as_ref(), theme::medium(14.0), palette.text);
@@ -235,6 +245,14 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                     }
                 }
             });
+            if mix.is_some() {
+                theme::text(
+                    ui,
+                    "Подборка по твоей истории и медиатеке",
+                    theme::medium(14.),
+                    palette.secondary,
+                );
+            }
         });
     });
     ui.add_space(if large { 42. } else { 20. });
@@ -1083,7 +1101,11 @@ fn song_columns(
                     .unwrap_or_default()
                     .into_owned(),
             )
-            .width((width * 0.21).clamp(130.0, 320.0))
+            .width(if matches!(table.page, Page::Mix(_)) {
+                (width * 0.29).clamp(130., 380.)
+            } else {
+                (width * 0.21).clamp(130.0, 320.0)
+            })
             .min_width(80.0)
             .hide_below(wider_than(ALBUM_FROM))
             .sortable()

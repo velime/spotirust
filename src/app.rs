@@ -1080,6 +1080,9 @@ pub struct App {
     pub softened_covers: crate::images::SoftenedCovers,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
+    lyrics_generation: u64,
+    pub word_searching: bool,
+    pub word_unavailable: bool,
     /// How many of `LYRICS_RETRIES` this song has used.
     lyrics_retries: usize,
     /// When to ask again for lyrics a busy service didn't answer for.
@@ -1697,7 +1700,14 @@ impl App {
             .filter(|page| {
                 !matches!(
                     page,
-                    Page::Settings | Page::Queue | Page::Downloads | Page::Stats | Page::Dj | Page::Lyrics | Page::Extensions
+                    Page::Settings
+                        | Page::Queue
+                        | Page::Downloads
+                        | Page::Stats
+                        | Page::Dj
+                        | Page::Lyrics
+                        | Page::Extensions
+                        | Page::Mix(_)
                 )
             })
             .unwrap_or(Page::Home);
@@ -1931,6 +1941,9 @@ impl App {
             lyrics_backdrop: Default::default(),
             softened_covers: Default::default(),
             lyrics_uri: None,
+            lyrics_generation: 0,
+            word_searching: false,
+            word_unavailable: false,
             lyrics_retries: 0,
             lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
@@ -3964,8 +3977,23 @@ impl App {
                     }
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
-                Event::Lyrics { uri, result } => {
-                    if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                Event::Lyrics {
+                    uri,
+                    generation,
+                    searching,
+                    unavailable,
+                    result,
+                } => {
+                    if generation == self.lyrics_generation
+                        && self.lyrics_uri.as_deref() == Some(uri.as_str())
+                    {
+                        self.word_searching = searching;
+                        self.word_unavailable = unavailable;
+                        if let Ok(Some(ref value)) = result
+                            && value.has_words()
+                        {
+                            self.lyrics_line_shown = None;
+                        }
                         self.lyrics = match result {
                             Ok(found) => Loadable::Loaded(found),
                             Err(error) => self.lyrics_failed(error, Instant::now()),
@@ -4798,7 +4826,12 @@ impl App {
                     self.load_recents(false);
                 }
             }
-            Page::Downloads | Page::Settings | Page::Dj | Page::Lyrics | Page::Extensions => {}
+            Page::Downloads
+            | Page::Settings
+            | Page::Dj
+            | Page::Lyrics
+            | Page::Extensions
+            | Page::Mix(_) => {}
         }
     }
 
@@ -5656,10 +5689,16 @@ impl App {
     /// Asks for the playing track's lyrics unless they are here or on the
     /// way. Podcasts have no lyrics to ask for.
     pub fn request_lyrics(&mut self) {
+        self.lookup_lyrics(false);
+    }
+
+    fn lookup_lyrics(&mut self, refresh: bool) {
         let Some(now) = self.now_playing() else {
             return;
         };
-        if self.lyrics_uri.as_deref() == Some(now.uri.as_str())
+        let same_track = self.lyrics_uri.as_deref() == Some(now.uri.as_str());
+        if !refresh
+            && same_track
             && !matches!(self.lyrics, Loadable::NotLoaded | Loadable::Failed(_))
         {
             return;
@@ -5668,6 +5707,9 @@ impl App {
             self.lyrics_retries = 0;
             self.lyrics_retry_at = None;
         }
+        self.lyrics_generation = self.lyrics_generation.wrapping_add(1);
+        self.word_searching = false;
+        self.word_unavailable = false;
         self.lyrics_uri = Some(now.uri.clone());
         self.lyrics_following = true;
         self.lyrics_line_shown = None;
@@ -5675,9 +5717,25 @@ impl App {
             self.lyrics = Loadable::Loaded(None);
             return;
         }
-        self.lyrics = Loadable::Loading;
+        if !(refresh && same_track && matches!(self.lyrics, Loadable::Loaded(Some(_)))) {
+            self.lyrics = Loadable::Loading;
+        }
+        let prefs = self.settings.lyrics_plus;
+        let karaoke =
+            (prefs.karaoke && !self.settings.lyrics_plain && now.uri.starts_with("spotify:track:"))
+                .then_some(prefs.source);
+        self.word_searching = karaoke.is_some();
+        let isrc = now
+            .id
+            .as_ref()
+            .and_then(|id| self.track_cache.get(id))
+            .and_then(|track| track.external_ids.isrc.clone());
         let local_file = self.local_file(&now.uri).map(std::path::Path::to_path_buf);
         self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
+            generation: self.lyrics_generation,
+            karaoke,
+            isrc,
+            refresh,
             uri: now.uri,
             query: crate::lyrics::Query {
                 artist: now
@@ -8048,7 +8106,7 @@ impl App {
                     self.load_recents(false);
                 }
             }
-            Page::Downloads | Page::Dj => {}
+            Page::Downloads | Page::Dj | Page::Mix(_) => {}
             Page::Settings => self.refresh_autostart(),
             Page::Lyrics => {
                 self.lyrics_line_shown = None;
@@ -17278,6 +17336,11 @@ impl App {
                 }
             }
             Action::ResetLyricsShift => self.set_lyrics_offset(0),
+            Action::RefreshKaraoke => {
+                self.lyrics_retries = 0;
+                self.lyrics_retry_at = None;
+                self.lookup_lyrics(true);
+            }
             Action::RetryLyrics => {
                 self.lyrics_retries = 0;
                 self.request_lyrics();

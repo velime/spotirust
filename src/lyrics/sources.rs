@@ -4,6 +4,8 @@
 //! None of them needs an account. The first two have timed words, Genius has
 //! only the text, so it is asked last.
 
+pub(super) mod karaoke;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -191,7 +193,7 @@ struct RedHit {
     duration: f64,
 }
 
-async fn lrc_red(http: &reqwest::Client, base: &str, query: &Query) -> Result<Option<Lyrics>> {
+async fn red_id(http: &reqwest::Client, base: &str, query: &Query) -> Result<Option<String>> {
     let Some(words) = search_words(query) else {
         return Ok(None);
     };
@@ -208,7 +210,11 @@ async fn lrc_red(http: &reqwest::Client, base: &str, query: &Query) -> Result<Op
         .filter(|hit| same_song(query, &hit.title, &hit.artist))
         .filter_map(|hit| Some((drift(query, (hit.duration * 1000.0) as u32)?, hit.isrc)))
         .min();
-    let Some((_, isrc)) = best else {
+    Ok(best.map(|(_, id)| id))
+}
+
+async fn lrc_red(http: &reqwest::Client, base: &str, query: &Query) -> Result<Option<Lyrics>> {
+    let Some(isrc) = red_id(http, base, query).await? else {
         return Ok(None);
     };
     let Some(text) = body(http.get(format!("{base}/s/{isrc}.lrc"))).await? else {
@@ -249,6 +255,8 @@ struct NeArtist {
 
 #[derive(Deserialize)]
 struct NeLyric {
+    klyric: Option<NeText>,
+    yrc: Option<NeText>,
     lrc: Option<NeText>,
 }
 
@@ -287,14 +295,29 @@ async fn netease(http: &reqwest::Client, base: &str, query: &Query) -> Result<Op
     let lyric = http.get(format!("{base}/api/song/lyric")).query(&[
         ("id", id.to_string().as_str()),
         ("lv", "1"),
+        ("kv", "-1"),
+        ("yv", "-1"),
         ("tv", "-1"),
     ]);
-    let text = json::<NeLyric>(lyric)
-        .await?
-        .and_then(|found| found.lrc)
-        .and_then(|lrc| lrc.lyric)
-        .unwrap_or_default();
-    Ok(netease_lines(&text))
+    let Some(answer) = json::<NeLyric>(lyric).await? else {
+        return Ok(None);
+    };
+    let timed = answer
+        .yrc
+        .and_then(|t| t.lyric)
+        .and_then(|s| karaoke::netease_words(&s, true, query.duration_ms))
+        .or_else(|| {
+            answer
+                .klyric
+                .and_then(|t| t.lyric)
+                .and_then(|s| karaoke::netease_words(&s, false, query.duration_ms))
+        });
+    Ok(timed.or_else(|| {
+        answer
+            .lrc
+            .and_then(|t| t.lyric)
+            .and_then(|s| netease_lines(&s))
+    }))
 }
 
 /// NetEase's own words: its credits are timed lines like any other, and an
@@ -305,7 +328,9 @@ fn netease_lines(text: &str) -> Option<Lyrics> {
     }
     let mut lines = parse_lrc(text);
     for line in &mut lines {
-        line.text = line.text.replace('\u{a0}', " ").trim().to_owned();
+        if line.words.is_empty() {
+            line.text = line.text.replace('\u{a0}', " ").trim().to_owned();
+        }
     }
     lines.retain(|line| !is_credit(&line.text));
     timed_lyrics(lines, Source::Netease)
@@ -572,6 +597,66 @@ mod tests {
         let path = std::env::temp_dir().join(format!("spotifast-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         path
+    }
+
+    #[tokio::test]
+    async fn karaoke_uses_lyricsfile_isrc_and_exact_end_times() {
+        let payload = r#"version: "1.0"
+metadata: { title: Song, artist: Artist, duration_ms: 200000 }
+lines:
+  - text: "Раз два"
+    start_ms: 1000
+    words:
+      - { text: "Раз ", start_ms: 1000, end_ms: 1220 }
+      - { text: "два", start_ms: 1900, end_ms: 2200 }"#;
+        let (url, asked) = server(vec![(
+            "/s/AAAAA0000001.lyricsfile.yaml",
+            "200 OK",
+            payload.into(),
+        )])
+        .await;
+        let result = karaoke::lookup(
+            &http(),
+            &services(&url),
+            &query("Song", "Artist", 200000),
+            Some("aaaaa0000001"),
+            karaoke::KaraokeSource::LrcRed,
+            false,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.source, Some(Source::LrcRed));
+        assert!(result.has_words());
+        assert_eq!(result.lines[0].words[0].end_ms, Some(1220));
+        assert_eq!(result.lines[0].words[1].start, "Раз ".len());
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn karaoke_prefers_word_timing_over_plain_lrc_when_red_is_down() {
+        let songs = r#"{"result":{"songs":[{"id":7,"name":"Song","artists":[{"name":"Artist"}],"duration":200000}]}}"#;
+        let payload =
+            r#"{"lrc":{"lyric":"[00:02.00]A B"},"klyric":{"lyric":"[2000,900](0,200)A (0,700)B"}}"#;
+        let (url, _) = server(vec![
+            ("/search.json", "503 Service Unavailable", "".into()),
+            ("/api/search/get", "200 OK", songs.into()),
+            ("/api/song/lyric", "200 OK", payload.into()),
+        ])
+        .await;
+        let result = karaoke::lookup(
+            &http(),
+            &services(&url),
+            &query("Song", "Artist", 200000),
+            None,
+            karaoke::KaraokeSource::Auto,
+            false,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.source, Some(Source::Netease));
+        assert_eq!(result.lines[0].words[1].at_ms, 2200);
     }
 
     #[tokio::test]

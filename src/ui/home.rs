@@ -12,7 +12,7 @@ use crate::theme::{self, Icon};
 
 use super::widgets::{self, TrackRow};
 
-mod mixes;
+pub(crate) mod mixes;
 mod spotlight;
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {

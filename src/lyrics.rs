@@ -11,6 +11,7 @@
 //! title.
 
 mod sources;
+pub use sources::karaoke::{KaraokeSource, find_words};
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -62,6 +63,8 @@ pub struct Line {
 /// A word of a line that the lyrics time on its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Word {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u32>,
     pub at_ms: u32,
     /// Where the word starts in its line's `text`, in bytes.
     pub start: usize,
@@ -128,6 +131,22 @@ impl Line {
 }
 
 impl Lyrics {
+    pub fn has_words(&self) -> bool {
+        self.synced
+            && self.lines.iter().any(|l| {
+                l.words
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, w)| {
+                        l.text
+                            .get(w.start..l.word_end(*i))
+                            .is_some_and(|s| !s.trim().is_empty())
+                    })
+                    .nth(1)
+                    .is_some()
+            })
+    }
+
     /// Words with letters starred out, as in a clean version's transcription.
     fn censored(&self) -> bool {
         self.lines.iter().any(|line| line.text.contains("**"))
@@ -845,6 +864,7 @@ pub fn parse_lrc(text: &str) -> Vec<Line> {
             words.insert(
                 0,
                 Word {
+                    end_ms: None,
                     at_ms: times[0],
                     start: 0,
                 },
@@ -869,6 +889,7 @@ pub fn parse_lrc(text: &str) -> Vec<Line> {
                 words: words
                     .iter()
                     .map(|word| Word {
+                        end_ms: None,
                         at_ms: (i64::from(word.at_ms) + shift).clamp(0, i64::from(u32::MAX)) as u32,
                         start: word.start,
                     })
@@ -909,6 +930,7 @@ fn words_without_stamps(text: &str) -> (String, Vec<Word>) {
             rest = &rest[1..];
         }
         timed.push(Word {
+            end_ms: None,
             at_ms,
             start: words.len(),
         });

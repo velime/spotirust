@@ -432,7 +432,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 area,
                 egui::Vec2b::new(false, true),
                 |ui| {
-                    let gutter = if matches!(page, Page::Home | Page::LikedSongs | Page::Album(_)) {
+                    let gutter = if matches!(page, Page::Home | Page::LikedSongs | Page::Album(_) | Page::Mix(_)) {
                         (ui.available_width() * 0.038).round().clamp(16.0, 40.0) as i8
                     } else {
                         if matches!(page, Page::Artist(_)) {
@@ -464,6 +464,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                     library::show(app, ui, page)
                                 }
                                 Page::Playlist(id) => collection::playlist(app, ui, &id),
+                                Page::Mix(seed) => home::mixes::page(app, ui, &seed),
                                 Page::Album(id) => collection::album(app, ui, &id),
                                 Page::Artist(id) => artist::show(app, ui, &id),
                                 Page::ArtistLikedSongs(id) => artist::liked_songs(app, ui, &id),

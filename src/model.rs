@@ -129,6 +129,7 @@ pub enum Page {
     Podcasts,
     Episodes,
     Playlist(String),
+    Mix(String),
     Album(String),
     Artist(String),
     ArtistLikedSongs(String),
@@ -161,6 +162,7 @@ impl Page {
             Page::Podcasts => "podcasts".into(),
             Page::Episodes => "episodes".into(),
             Page::Playlist(id) => format!("playlist:{id}"),
+            Page::Mix(id) => format!("mix:{id}"),
             Page::Album(id) => format!("album:{id}"),
             Page::Artist(id) => format!("artist:{id}"),
             Page::ArtistLikedSongs(id) => format!("artist-liked:{id}"),
@@ -198,6 +200,7 @@ impl Page {
                 let (kind, id) = other.split_once(':')?;
                 match kind {
                     "playlist" => Page::Playlist(id.into()),
+                    "mix" if !id.is_empty() => Page::Mix(id.into()),
                     "album" => Page::Album(id.into()),
                     "artist" => Page::Artist(id.into()),
                     "artist-liked" => Page::ArtistLikedSongs(id.into()),
@@ -1616,6 +1619,7 @@ pub enum Action {
     FollowLyrics,
     PauseLyricsFollow,
     RetryLyrics,
+    RefreshKaraoke,
     /// Show or hide the controls that shift the words against the song.
     ToggleLyricsTiming,
     /// Bring the playing song's words forward by this many milliseconds, or
